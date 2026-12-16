@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RPDLShot</string>
+    <string name="tile_label">Dual Shot</string>
+
+    <string name="title">RPDLShot  /  Dual Screen Shot</string>
+
+    <string name="status_ready">Shizuku ready. You can capture now.</string>
+    <string name="status_off">Shizuku is not running. Start it first.</string>
+    <string name="status_no_perm">Shizuku is running, but this app is not authorized.</string>
+    <string name="shizuku_action">Shizuku authorization</string>
+    <string name="shizuku_start">Start Shizuku</string>
+    <string name="shizuku_grant">Authorize</string>
+    <string name="start_shizuku_tip">Start the Shizuku service, then come back and authorize.</string>
+    <string name="shizuku_not_installed">Shizuku not found. Install and start Shizuku first.</string>
+
+    <string name="mode_label">Capture mode</string>
+    <string-array name="modes">
+        <item>Both screens</item>
+        <item>Main (top)</item>
+        <item>Sub (bottom)</item>
+    </string-array>
+
+    <string name="frame_switch">Shell frame composite (extra *_frame.png)</string>
+    <string name="frame_hint">Both-screens only: adds a shell-framed _frame.png; raw _main/_sub are kept.</string>
+    <string name="saved_both_frame">Both screens + shell frame saved: 3 files in Pictures/RPDLShot</string>
+    <string name="frame_failed">Shell frame failed; the original screenshots were saved.</string>
+    <string name="frame_only_switch">Keep only the shell frame (skip raw _main/_sub)</string>
+    <string name="frame_only_hint">Only with Both-screens + shell on: saves just _frame.png; raw screens are not written. On failure, originals are saved as fallback.</string>
+    <string name="saved_frame_only">Saved the shell frame only (raw screens skipped): 1 file in Pictures/RPDLShot</string>
+
+    <string name="ball_switch">Floating ball (capture in game)</string>
+    <string name="overlay_hint">First enable needs “Display over other apps”. Then drag the ball, tap to capture, long-press for modes.</string>
+    <string name="overlay_manual">Please enable the overlay permission in system settings.</string>
+    <string name="overlay_need">“Display over other apps” permission is required. Enable it in system settings and retry.</string>
+    <string name="ball_on_tip">Ball on: tap to capture, long-press for modes.</string>
+    <string name="ball_channel">Floating ball service</string>
+    <string name="ball_channel_desc">Keeps the floating ball available over games.</string>
+    <string name="ball_notif_title">RPDLShot ball is running</string>
+    <string name="ball_notif_text">Tap to capture · long-press for modes</string>
+
+    <string name="sound_switch">Success sound</string>
+    <string name="capture_now">Capture now (both)</string>
+
+    <string name="tile_section">Quick settings tile</string>
+    <string name="tile_hint">Swipe down → Edit (pencil) → drag “Dual Shot” into the quick settings bar. Tap it in game without leaving.</string>
+
+    <string name="save_dir_hint">PNGs are saved to Pictures/RPDLShot, with _main / _sub / _frame suffixes. A set shares one timestamp.</string>
+
+    <string name="saved">Saved %1$d file(s) to Pictures/RPDLShot</string>
+    <string name="saved_both">Both screens captured: 2 files saved to Pictures/RPDLShot</string>
+    <string name="partial_main">Main screen saved; sub screen failed (make sure the bottom screen is on and retry)</string>
+    <string name="partial_sub">Sub screen saved; main screen failed (make sure the top screen is on and retry)</string>
+    <string name="permission">Allow RPDLShot in Shizuku</string>
+    <string name="start">Start Shizuku and try again</string>
+    <string name="error">Capture failed. Make sure both screens are on, Shizuku works and storage is free.</string>
+    <string name="busy">Capturing, please wait</string>
+    <string name="need_authorize">Open “RPDLShot” once to finish Shizuku authorization.</string>
+
+    <string name="menu_both">Capture both</string>
+    <string name="menu_main">Main only</string>
+    <string name="menu_sub">Sub only</string>
+    <string name="menu_settings">Settings</string>
+    <string name="menu_close_ball">Hide ball</string>
+
+    <string name="shortcut_capture">Capture now</string>
+    <string name="shortcut_settings">Settings</string>
+</resources>

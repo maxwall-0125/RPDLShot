@@ -1,0 +1,123 @@
+# RPDLShot — Retroid Pocket Duo Lite 双屏一键截图
+
+**最新版本 v1.5.3（versionCode 10）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
+
+为 Retroid Pocket Duo Lite（Android 15，主屏 1920×1080 / 副屏 1280×960）制作的双屏截图工具。
+基于 [DDS-Shot](https://github.com/bestoko/DDS-Shot) 的 Shizuku + `screencap` 方案，参考
+[DualCap](https://github.com/Maditer/DualCap) 的悬浮交互，针对 RP Duo Lite 的双屏分辨率与
+SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设置磁贴与真机外壳带壳合成。
+
+<p align="center">
+  <img src="docs/screenshots/frame-shell.png" alt="RPDLShot 带壳合成图（外壳四处凸起已去除、铺满无黑边）" width="300">
+</p>
+
+- 包名：`io.github.maxwall.rpdlshot`
+- minSdk 30 / targetSdk 34 / compileSdk 36
+- 截图保存：`Pictures/RPDLShot/RPDL_<时间戳>_main.png` 与 `_sub.png`（同一组共用时间戳），带壳合成图为 `_frame.png`
+
+## 功能
+
+- 一次同时截上下两块屏，也可只截主屏 / 只截副屏（主界面单选，或悬浮球长按临时切换）。
+- 三种触发方式：
+  1. 主界面「立即截图（双屏）」按钮（自动退到后台，避免截到设置页）；
+  2. 可拖动悬浮球：单击按当前模式截图，长按弹出「截双屏 / 仅主屏 / 仅副屏 / 设置 / 关闭悬浮球」菜单，位置记忆；
+  3. 下拉快捷设置磁贴「双屏截图」（需在 QS 编辑页手动拖入）。
+- 桌面长按图标快捷方式「立即截图」（`rpdl://capture`），应用已在前台时也能触发。
+- 无论哪种触发方式，截图瞬间都会自动隐藏悬浮球，不会把球截进画面（截完自动恢复）。
+- 成功提示音（可关）、后台截图结果通知。
+
+## 截图预览
+
+<p align="center">
+  <img src="docs/screenshots/icon-pixel.png" alt="v1.5.3 像素风矢量桌面图标（Thor 启动器 3D 卡片）" width="720">
+</p>
+<p align="center"><i>v1.5.3 起桌面图标为原创像素风矢量掌机：深蓝底 + 双屏游戏画面，VectorDrawable 无损缩放</i></p>
+
+<p align="center">
+  <img src="docs/screenshots/main-ui.png" alt="RPDLShot 主界面" width="720">
+</p>
+<p align="center"><i>主界面：双屏模式、带壳合成与「仅保存带壳图」开关</i></p>
+
+<p align="center">
+  <img src="docs/screenshots/ball-menu.png" alt="悬浮球长按菜单" width="720">
+</p>
+<p align="center"><i>悬浮球长按菜单：快速切换截图模式</i></p>
+
+## 前置条件
+
+- 已安装并启动 [Shizuku](https://shizuku.rikka.app/)（本机已用 root 方式启动 `shizuku_server`）。
+- 首次打开本应用后，在 Shizuku 授权弹窗中点「始终允许」。
+- 使用悬浮球需授予「显示在其他应用上层」权限（系统设置 → 应用 → RPDLShot → 显示在其他应用上层）。
+
+## 使用步骤
+
+1. 安装 `app-debug.apk`（或 `./gradlew :app:assembleDebug` 后安装）。
+2. 打开「RPDLShot」，状态显示「Shizuku 已运行，但本应用还未授权」时，点「去授权」→「始终允许」。
+3. 选择截图模式（默认上下双屏）。
+4. 任选一种方式截图：
+   - 主界面点「立即截图（双屏）」；
+   - 打开「悬浮球」开关，在游戏中单击悬浮球，或长按选模式；
+   - 下拉通知栏 → 编辑（铅笔）→ 把「双屏截图」磁贴拖到快捷设置栏，游戏中下拉点按；
+   - 桌面长按图标 →「立即截图」。
+5. 到 `Pictures/RPDLShot` 查看 `_main` / `_sub` 两张图。
+
+## 实现原理（适配要点）
+
+Shizuku UserService 运行在 shell 身份的独立进程，通过 AIDL 向 App 提供 `capture(role)`：
+
+1. `dumpsys display` 解析 `DisplayDeviceInfo{... uniqueId="local:<SF_ID>", <W> x <H> ...}`，
+   按物理分辨率匹配主屏（1920×1080，物理面板报告为 1080×1920，兼容宽高互换）与副屏（1280×960）；
+   匹配失败再按短边排序、最后用 `dumpsys SurfaceFlinger --display-id` 按 HWC 编号兜底。
+2. 关键坑：RP Duo Lite 上 `screencap -d` 需要的是 **SurfaceFlinger display id**
+   （`uniqueId="local:..."` 里的长数字串，如 `4630947073007009410`），**不是**逻辑 displayId（0/2）；
+   该数字超过 `int` 范围，必须按字符串处理。
+3. `screencap -p -d <SF_ID>` 输出 PNG 到 stdout，经 `ParcelFileDescriptor` 管道回传 App，
+   解码为 Bitmap 后用 MediaStore 写入 `Pictures/RPDLShot`（分区存储，无需存储权限）。
+
+> 未采用 DualCap 的无障碍 `AccessibilityService.takeScreenshot` 路线：该方案在部分 ROM 上有被系统
+> 拉黑/服务失效的风险，且直接写公共 Pictures 目录在 targetSdk 34 下有分区存储隐患。
+
+## 构建
+
+需要 JDK 17 与 Android SDK Platform 36 / Build-Tools 35.0.0。
+
+```bash
+# 命令行
+./gradlew :app:assembleDebug
+# 产物：app/build/outputs/apk/debug/app-debug.apk
+
+# 或用 Android Studio 打开本目录，直接 Run
+```
+
+`local.properties` 需自行写入本机 SDK 路径（该文件不随源码分发）：
+
+```properties
+sdk.dir=/path/to/Android/Sdk
+```
+
+## 常见问题
+
+- **提示未授权 / 截图失败**：确认 Shizuku 服务在运行，且在 Shizuku App「授权管理」里允许了本应用。
+- **悬浮球不显示**：确认已授予「显示在其他应用上层」、悬浮球开关已打开；不要划掉前台服务通知。
+- **截到了设置页**：在游戏/目标画面中用悬浮球、磁贴或桌面快捷方式触发；主界面按钮会自动退到后台并延迟 0.55s 再截。
+- **某一块屏是黑的**：截图前确保两块屏都已点亮（副屏可能休眠，先按电源键唤醒）。
+- **磁贴找不到**：下拉 QS → 编辑（铅笔）→ 在「可用磁贴」里找「双屏截图」拖入。
+- **图片在哪**：`内部存储/Pictures/RPDLShot/`，相册或文件管理均可查看。
+
+## 带壳合成图
+
+上下双屏模式下，若开启主界面「生成带壳合成图（真机外壳）」开关，会在两张原图之外额外保存一张
+`RPDL_<时间戳>_frame.png`：把主屏 / 副屏截图按标定坐标贴入 AI 生成的 RP Duo Lite 灰彩外壳底图，
+叠加玻璃反光，导出 DDS-Shot 风格的「外壳 + 双屏」合成图。贴入采用铺满标定屏幕框（FILL），
+无黑边、不裁切画面；原图 `_main` / `_sub` 始终保留。
+
+## 下载与安装
+
+前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.5.3-debug.apk`，
+覆盖安装即可（同包名 `io.github.maxwall.rpdlshot`，Shizuku 授权与设置均保留）。
+
+## 致谢与许可
+
+- 基于 [bestoko/DDS-Shot](https://github.com/bestoko/DDS-Shot)（[MIT License](LICENSE)，Copyright (c) 2026 Toko）的 Shizuku + `screencap` 方案改造；悬浮交互参考 [Maditer/DualCap](https://github.com/Maditer/DualCap)。
+- 沿用 [MIT License](LICENSE)，原版权声明与许可条款见 [LICENSE](LICENSE)。
+- 桌面图标为原创像素风矢量图（`app/src/main/res/drawable/icon.xml`）；README 中真机截图均来自 RP Duo Lite（Android 15）实测。

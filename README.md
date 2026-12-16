@@ -1,6 +1,6 @@
 # RPDLShot — Retroid Pocket Duo Lite 双屏一键截图
 
-**最新版本 v1.5.3（versionCode 10）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
+**最新版本 v1.5.4（versionCode 11）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
 
 为 Retroid Pocket Duo Lite（Android 15，主屏 1920×1080 / 副屏 1280×960）制作的双屏截图工具。
 基于 [DDS-Shot](https://github.com/bestoko/DDS-Shot) 的 Shizuku + `screencap` 方案，参考
@@ -8,7 +8,7 @@
 SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设置磁贴与真机外壳带壳合成。
 
 <p align="center">
-  <img src="docs/screenshots/frame-shell.png" alt="RPDLShot 带壳合成图（外壳四处凸起已去除、铺满无黑边）" width="300">
+  <img src="docs/screenshots/frame-shell.png" alt="RPDLShot v1.5.4 透明底带壳成品：外壳外无白边、紧贴轮廓裁剪" width="300">
 </p>
 
 - 包名：`io.github.maxwall.rpdlshot`
@@ -111,9 +111,13 @@ sdk.dir=/path/to/Android/Sdk
 叠加玻璃反光，导出 DDS-Shot 风格的「外壳 + 双屏」合成图。贴入采用铺满标定屏幕框（FILL），
 无黑边、不裁切画面；原图 `_main` / `_sub` 始终保留。
 
+**v1.5.4 起为透明底 + 紧贴裁剪**：外壳底图先离线抠除外壳外的白底与底部落地投影（边缘保留柔和羽化），
+合成后再按外壳 alpha 包围盒裁掉四周空白，导出紧凑的透明背景 PNG（真机成品约 1288×1516），
+叠到任意颜色 / 壁纸 / 帖子背景上都没有白边或浅色光晕；透明通道以 PNG 无损保存。
+
 ## 下载与安装
 
-前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.5.3-debug.apk`，
+前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.5.4-debug.apk`，
 覆盖安装即可（同包名 `io.github.maxwall.rpdlshot`，Shizuku 授权与设置均保留）。
 
 ## 致谢与许可

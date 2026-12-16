@@ -253,6 +253,11 @@ public class MainActivity extends Activity {
         ballSwitch.setTextSize(17);
         ballSwitch.setTextColor(0xFFE8EEF5);
         ballSwitch.setPadding(0, dp(12), 0, 0);
+        // 先按当前状态初始化再挂监听：避免 onResume 的 syncBallSwitch 程序化 setChecked
+        // 触发 onBallToggle，导致冷启动（桌面快捷方式/深链截图）时误弹“悬浮球已开启”Toast 被截入。
+        boolean ballEnabledInit = getSharedPreferences(CaptureController.PREFS, 0)
+                .getBoolean(CaptureController.KEY_BALL, false);
+        ballSwitch.setChecked(ballEnabledInit && Settings.canDrawOverlays(this));
         ballSwitch.setOnCheckedChangeListener(this::onBallToggle);
         panel.addView(ballSwitch);
 

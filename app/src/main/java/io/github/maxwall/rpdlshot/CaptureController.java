@@ -50,6 +50,8 @@ public final class CaptureController {
     public static final String KEY_BALL_Y = "ball_y";
     public static final String KEY_FRAME = "frame_enabled";
     public static final String KEY_FRAME_ONLY = "frame_only";
+    /** 外壳配色 index：0=16Bit 原色，1=Black，2=GC（与 FrameComposer 资产顺序一致；旧版 3=冰蓝/4=透紫已下线）。 */
+    public static final String KEY_COLOR = "frame_color";
 
     public static final String SAVE_DIR = "Pictures/RPDLShot";
     private static final String TAG = "RPDLShot";
@@ -92,6 +94,12 @@ public final class CaptureController {
 
     public static int getMode(Context ctx) {
         return ctx.getSharedPreferences(PREFS, 0).getInt(KEY_MODE, MODE_BOTH);
+    }
+
+    /** 当前外壳配色 index（未设置或越界时回退 0=16Bit 原色；旧版 3=冰蓝/4=透紫已下线，读到也兜底为 0）。 */
+    public static int getColor(Context ctx) {
+        int c = ctx.getSharedPreferences(PREFS, 0).getInt(KEY_COLOR, 0);
+        return (c >= 0 && c <= 2) ? c : 0;
     }
 
     /** 按当前设置里的模式截图。 */
@@ -175,6 +183,7 @@ public final class CaptureController {
                 // 带壳合成与“仅保留带壳图”开关（在保存原图前读取，决定原图是否落盘）
                 boolean frameEnabled = ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_FRAME, true);
                 boolean frameOnly = ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_FRAME_ONLY, false);
+                int frameColor = getColor(ctx);
                 boolean bothScreensOk = main != null && sub != null;
                 // 双屏都成功且开启“带壳合成”才尝试合成；在当前后台线程同步合成，避免占满固定 3 线程池。
                 boolean frameAttempted = mode == MODE_BOTH && bothScreensOk && frameEnabled;
@@ -185,7 +194,7 @@ public final class CaptureController {
                 if (frameAttempted) {
                     Bitmap frameBmp = null;
                     try {
-                        frameBmp = FrameComposer.compose(ctx, main, sub);
+                        frameBmp = FrameComposer.compose(ctx, main, sub, frameColor);
                         if (frameBmp != null) {
                             save(ctx, frameBmp, "RPDL_" + stamp + "_frame");
                             frameSaved = true;

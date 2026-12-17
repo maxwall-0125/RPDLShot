@@ -29,6 +29,14 @@
     <string name="frame_only_hint">Only with Both-screens + shell on: saves just _frame.png; raw screens are not written. On failure, originals are saved as fallback.</string>
     <string name="saved_frame_only">Saved the shell frame only (raw screens skipped): 1 file in Pictures/RPDLShot</string>
 
+    <string name="color_label">Shell color</string>
+    <string name="color_hint">Only with Both-screens + shell on. Color affects the _frame.png only; raw _main/_sub are unchanged.</string>
+    <string-array name="colors">
+        <item>16Bit</item>
+        <item>Black</item>
+        <item>GC</item>
+    </string-array>
+
     <string name="ball_switch">Floating ball (capture in game)</string>
     <string name="overlay_hint">First enable needs “Display over other apps”. Then drag the ball, tap to capture, long-press for modes.</string>
     <string name="overlay_manual">Please enable the overlay permission in system settings.</string>

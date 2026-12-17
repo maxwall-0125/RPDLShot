@@ -29,6 +29,14 @@
     <string name="frame_only_hint">仅双屏 + 带壳开启时生效：只存 _frame.png，原图不落盘；合成失败自动回退存原图。</string>
     <string name="saved_frame_only">已保存带壳合成图（仅保留带壳图，未存上下屏原图）：Pictures/RPDLShot 共 1 张</string>
 
+    <string name="color_label">外壳颜色</string>
+    <string name="color_hint">仅「上下双屏 + 带壳合成」开启时可选；颜色只影响带壳合成图，上下屏原图不变。</string>
+    <string-array name="colors">
+        <item>16Bit</item>
+        <item>黑色</item>
+        <item>GC紫</item>
+    </string-array>
+
     <string name="ball_switch">悬浮球（游戏内一键截图）</string>
     <string name="overlay_hint">首次开启需允许「显示在其他应用上层」，授权后悬浮球可拖动、单击截图、长按选模式。</string>
     <string name="overlay_manual">请在系统设置中手动开启悬浮窗权限</string>

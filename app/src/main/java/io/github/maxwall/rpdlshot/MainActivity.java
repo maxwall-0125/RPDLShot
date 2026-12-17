@@ -44,6 +44,21 @@ public class MainActivity extends Activity {
     private Switch frameSwitch;
     private Switch frameOnlySwitch;
     private RadioGroup modeGroup;
+    private RadioGroup colorGroup;
+
+    /** 外壳颜色卡片底色（与 strings 的 colors 数组、FrameComposer 资产顺序一致）。 */
+    private static final int[] COLOR_CARD_BG = {
+            0xFFD6D1CC, // 0 16Bit 浅暖灰
+            0xFF2B2C31, // 1 Black 深炭灰
+            0xFF5E62A8  // 2 GC 靛蓝紫（按官方渲染图校准后的外壳主色加深版）
+    };
+    /** 卡片文字色：浅底用深字、深底用白字，保证对比度。 */
+    private static final int[] COLOR_CARD_TEXT = {
+            0xFF2A2A2E,
+            0xFFFFFFFF,
+            0xFFFFFFFF
+    };
+
     private boolean pendingCapture = false;
     private boolean resumed = false;
     private boolean permissionRequesting = false;
@@ -225,6 +240,45 @@ public class MainActivity extends Activity {
         frameHint.setPadding(0, dp(2), 0, 0);
         frameHint.setLineSpacing(dp(2), 1f);
         panel.addView(frameHint);
+
+        // 外壳颜色（仅“上下双屏 + 带壳合成”开启时可操作）：色块卡片单选
+        TextView colorLabel = sectionLabel(R.string.color_label);
+        panel.addView(colorLabel);
+
+        colorGroup = new RadioGroup(this);
+        colorGroup.setOrientation(RadioGroup.HORIZONTAL);
+        String[] colorNames = getResources().getStringArray(R.array.colors);
+        int currentColor = CaptureController.getColor(this);
+        for (int i = 0; i < colorNames.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(i);
+            rb.setText(colorNames[i]);
+            rb.setTextSize(12);
+            rb.setGravity(Gravity.CENTER);
+            rb.setSingleLine(true);
+            rb.setButtonDrawable(null);
+            rb.setMinWidth(0);
+            rb.setPadding(0, dp(7), 0, dp(7));
+            RadioGroup.LayoutParams clp = new RadioGroup.LayoutParams(0, dp(48), 1f);
+            clp.setMargins(dp(3), 0, dp(3), 0);
+            colorGroup.addView(rb, clp);
+            rb.setChecked(i == currentColor);
+        }
+        colorGroup.setOnCheckedChangeListener((g, id) -> {
+            getSharedPreferences(CaptureController.PREFS, 0)
+                    .edit().putInt(CaptureController.KEY_COLOR, id).apply();
+            updateColorCards();
+        });
+        panel.addView(colorGroup);
+
+        TextView colorHint = new TextView(this);
+        colorHint.setText(R.string.color_hint);
+        colorHint.setTextSize(12);
+        colorHint.setTextColor(0xFF9FB3C8);
+        colorHint.setPadding(0, dp(4), 0, 0);
+        colorHint.setLineSpacing(dp(2), 1f);
+        panel.addView(colorHint);
+        updateColorCards();
 
         // 仅保留带壳合成图（仅“上下双屏 + 带壳合成”开启时可操作）
         frameOnlySwitch = new Switch(this);
@@ -419,6 +473,50 @@ public class MainActivity extends Activity {
         frameOnlySwitch.setAlpha(available ? 1f : 0.45f);
         frameOnlySwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
                 .getBoolean(CaptureController.KEY_FRAME_ONLY, false));
+        // 颜色选择器的可用条件与“仅保留带壳图”完全一致，一并联动
+        syncColorGroup();
+    }
+
+    /** 刷新外壳颜色卡片的底色 / 描边 / 文字色（选中态与禁用态）。 */
+    private void updateColorCards() {
+        if (colorGroup == null) {
+            return;
+        }
+        int checked = colorGroup.getCheckedRadioButtonId();
+        boolean enabled = colorGroup.isEnabled();
+        for (int i = 0; i < colorGroup.getChildCount(); i++) {
+            RadioButton rb = (RadioButton) colorGroup.getChildAt(i);
+            boolean selected = (i == checked);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(10));
+            bg.setColor(COLOR_CARD_BG[i]);
+            if (selected) {
+                bg.setStroke(dp(2), 0xFF6BE4CA);
+            } else {
+                bg.setStroke(dp(1), 0x66FFFFFF);
+            }
+            rb.setBackground(bg);
+            rb.setTextColor(COLOR_CARD_TEXT[i]);
+            rb.setAlpha(enabled ? 1f : 0.4f);
+        }
+    }
+
+    /**
+     * 同步外壳颜色选择器的可用状态：仅「上下双屏 + 带壳合成开启」时可改；
+     * 条件不满足时禁用并灰化（prefs 保留选择，条件恢复后自动生效；CaptureController 合成时也会兜底）。
+     */
+    private void syncColorGroup() {
+        if (colorGroup == null) {
+            return;
+        }
+        boolean frameOn = getSharedPreferences(CaptureController.PREFS, 0)
+                .getBoolean(CaptureController.KEY_FRAME, true);
+        boolean available = frameOn && CaptureController.getMode(this) == CaptureController.MODE_BOTH;
+        colorGroup.setEnabled(available);
+        for (int i = 0; i < colorGroup.getChildCount(); i++) {
+            colorGroup.getChildAt(i).setEnabled(available);
+        }
+        updateColorCards();
     }
 
     /** 让模式单选框与 prefs 中的真实模式保持一致（悬浮球菜单等外部途径可能改过模式）。 */

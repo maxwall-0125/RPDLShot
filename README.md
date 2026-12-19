@@ -1,6 +1,6 @@
 # RPDLShot — Retroid Pocket Duo Lite 双屏一键截图
 
-**最新版本 v1.5.9（versionCode 16）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
+**最新版本 v1.5.10（versionCode 17）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
 
 为 Retroid Pocket Duo Lite（Android 15，主屏 1920×1080 / 副屏 1280×960）制作的双屏截图工具。
 基于 [DDS-Shot](https://github.com/bestoko/DDS-Shot) 的 Shizuku + `screencap` 方案，参考
@@ -141,10 +141,11 @@ B 红（黑色垫圈保留），十字键采用解析 SDF 几何重建，边缘�
 > v1.5.8 以稳定的 v1.5.3 白底几何为基线，提供 灰彩 / 黑色 / 紫色 / 紫透 / 蓝透 五种外壳配色（紫色按官方渲染图部件级换色、
 > 外壳外统一白底，十字键用解析 SDF 几何重建以消除键周毛边；紫透为 AI 半透明紫水晶壳，蓝透为半透明冰青绿水晶壳），并保留冷启动 Toast 修复。
 > **v1.5.9** 新增应用内自动更新（GitHub Releases API 检查、下载校验、Shizuku 静默安装 / 系统安装器兜底），并固化发布签名以便后续覆盖升级。
+> **v1.5.10** 修复更新弹窗把 Release 说明中的 Markdown 标记（`#` 标题、`**` 加粗、反引号、列表符号等）直接当纯文本显示的问题，客户端自动清洗为干净纯文本。
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.5.9-release.apk`，
+前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.5.10-release.apk`，
 覆盖安装即可（同包名 `io.github.maxwall.rpdlshot`，自 v1.5.9 起使用固定发布签名，后续版本可直接覆盖升级；Shizuku 授权与设置均保留）。
 也可在 App 内「更新」区块点「检查更新」，由应用自动下载并安装新版本。
 

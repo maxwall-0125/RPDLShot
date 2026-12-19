@@ -191,17 +191,48 @@ public final class UpdateChecker {
                 .replace("\\\\", "\\").replace("\\r", "");
     }
 
-    /** 说明文案：去掉 versionCode/md5 等元数据行，截断到合理长度。 */
+    /** 说明文案：去掉 versionCode/md5 元数据行与 Markdown 标记，输出可读纯文本，截断到合理长度。 */
     private static String cleanNotes(String body) {
         if (body == null) return "";
         StringBuilder sb = new StringBuilder();
-        for (String line : body.split("\n")) {
-            String t = line.trim();
-            if (t.startsWith("versionCode=") || t.startsWith("md5=")) continue;
-            sb.append(line).append('\n');
+        for (String raw : body.split("\n")) {
+            String line = stripMarkdown(raw);
+            if (line == null) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(line);
         }
         String out = sb.toString().trim();
         if (out.length() > 600) out = out.substring(0, 600) + "…";
         return out;
+    }
+
+    /**
+     * 轻量去除 GitHub Release 正文中的常见 Markdown 标记，转为弹窗可读纯文本；
+     * 不引入 Markdown 渲染库。返回 null 表示该行应跳过（空行 / 分隔线 / 元数据行）。
+     */
+    private static String stripMarkdown(String raw) {
+        String t = raw == null ? "" : raw.trim();
+        if (t.isEmpty()) return null;
+        // 元数据行（versionCode=NN / md5=…）不展示
+        if (t.startsWith("versionCode=") || t.startsWith("md5=")) return null;
+        // 分隔线（--- / *** / ___）整行跳过
+        if (t.matches("(-{3,}|\\*{3,}|_{3,})")) return null;
+        // 行首标题 # 序列
+        t = t.replaceAll("^#{1,6}\\s*", "");
+        // 链接 [text](url) -> 只保留 text
+        t = t.replaceAll("\\[([^\\]]*)\\]\\([^)]*\\)", "$1");
+        // 行内代码反引号
+        t = t.replaceAll("`", "");
+        // 加粗 **text** / 删除线 ~~text~~ / 斜体包裹 __text__ -> 保留文字
+        t = t.replaceAll("\\*\\*([^*]*)\\*\\*", "$1");
+        t = t.replaceAll("~~([^~]*)~~", "$1");
+        t = t.replaceAll("__([^_]*)__", "$1");
+        // 无序列表前缀 - / * / + -> •；有序列表前缀 1. / 1) -> •
+        t = t.replaceAll("^[-*+]\\s+", "• ");
+        t = t.replaceAll("^\\d+[.)]\\s+", "• ");
+        // 清除残留的孤立 * 强调符号（先配对 ** 再清单个 *）
+        t = t.replaceAll("\\*", "");
+        t = t.trim();
+        return t.isEmpty() ? null : t;
     }
 }

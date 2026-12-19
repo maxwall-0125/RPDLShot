@@ -36,6 +36,7 @@
         <item>黑色</item>
         <item>紫色</item>
         <item>紫透</item>
+        <item>蓝透</item>
     </string-array>
 
     <string name="ball_switch">悬浮球（游戏内一键截图）</string>

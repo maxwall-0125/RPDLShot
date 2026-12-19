@@ -17,8 +17,8 @@ import java.io.InputStream;
  * 带壳合成：把主屏 / 副屏截图贴入 RP Duo Lite 外壳底图，导出“真机带壳”合成图。
  *
  * v1.5.5 起支持多外壳配色：assets 下 frame_&lt;color&gt;.webp 为同一几何（1384×1704、同一屏幕框）
- * 的不同配色底图（灰彩 / 黑色 / 紫色 / 紫透；前三种由离线换色脚本基于 v1.5.3 已标定、已修平凸起的底图生成，
- * 紫透为 AI 生成的半透明紫水晶底图），屏幕框坐标与贴入逻辑完全不变。
+ * 的不同配色底图（灰彩 / 黑色 / 紫色 / 紫透 / 蓝透；前三种由离线换色脚本基于 v1.5.3 已标定、已修平凸起的底图生成，
+ * 紫透、蓝透为半透明水晶底图），屏幕框坐标与贴入逻辑完全不变。
  *
  * 贴入规则（与离线原型 compare_modes.py 的 fill 方案一致，v1.3.1 起）：
  *  - 屏幕框内先填纯黑兜底（截图随后完全覆盖），不向外扩，避免在屏幕外沿留下额外黑圈；
@@ -39,6 +39,7 @@ public final class FrameComposer {
             "frame_black.webp",
             "frame_gc.webp",
             "frame_clearpurple.webp",
+            "frame_clearblue.webp",
     };
     private static final int COLOR_DEFAULT = 0;
 

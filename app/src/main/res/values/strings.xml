@@ -36,6 +36,7 @@
         <item>Black</item>
         <item>Purple</item>
         <item>Clear Purple</item>
+        <item>Clear Blue</item>
     </string-array>
 
     <string name="ball_switch">Floating ball (capture in game)</string>

@@ -51,11 +51,13 @@ public class MainActivity extends Activity {
             0xFFD6D1CC, // 0 灰彩（原 16Bit）浅暖灰
             0xFF2B2C31, // 1 黑色 深炭灰
             0xFF5E62A8, // 2 紫色（原 GC）靛蓝紫（按官方渲染图校准后的外壳主色加深版）
-            0xFF6E4E86  // 3 紫透 烟熏紫（半透明紫水晶壳）
+            0xFF6E4E86, // 3 紫透 烟熏紫（半透明紫水晶壳）
+            0xFF3E7A74  // 4 蓝透 冰青绿（半透明冰蓝水晶壳）
     };
     /** 卡片文字色：浅底用深字、深底用白字，保证对比度。 */
     private static final int[] COLOR_CARD_TEXT = {
             0xFF2A2A2E,
+            0xFFFFFFFF,
             0xFFFFFFFF,
             0xFFFFFFFF,
             0xFFFFFFFF

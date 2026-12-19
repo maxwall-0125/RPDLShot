@@ -32,9 +32,10 @@
     <string name="color_label">Shell color</string>
     <string name="color_hint">Only with Both-screens + shell on. Color affects the _frame.png only; raw _main/_sub are unchanged.</string>
     <string-array name="colors">
-        <item>16Bit</item>
+        <item>Gray</item>
         <item>Black</item>
-        <item>GC</item>
+        <item>Purple</item>
+        <item>Clear Purple</item>
     </string-array>
 
     <string name="ball_switch">Floating ball (capture in game)</string>

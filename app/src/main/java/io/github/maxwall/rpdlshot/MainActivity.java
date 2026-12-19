@@ -48,13 +48,15 @@ public class MainActivity extends Activity {
 
     /** 外壳颜色卡片底色（与 strings 的 colors 数组、FrameComposer 资产顺序一致）。 */
     private static final int[] COLOR_CARD_BG = {
-            0xFFD6D1CC, // 0 16Bit 浅暖灰
-            0xFF2B2C31, // 1 Black 深炭灰
-            0xFF5E62A8  // 2 GC 靛蓝紫（按官方渲染图校准后的外壳主色加深版）
+            0xFFD6D1CC, // 0 灰彩（原 16Bit）浅暖灰
+            0xFF2B2C31, // 1 黑色 深炭灰
+            0xFF5E62A8, // 2 紫色（原 GC）靛蓝紫（按官方渲染图校准后的外壳主色加深版）
+            0xFF6E4E86  // 3 紫透 烟熏紫（半透明紫水晶壳）
     };
     /** 卡片文字色：浅底用深字、深底用白字，保证对比度。 */
     private static final int[] COLOR_CARD_TEXT = {
             0xFF2A2A2E,
+            0xFFFFFFFF,
             0xFFFFFFFF,
             0xFFFFFFFF
     };

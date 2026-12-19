@@ -50,7 +50,7 @@ public final class CaptureController {
     public static final String KEY_BALL_Y = "ball_y";
     public static final String KEY_FRAME = "frame_enabled";
     public static final String KEY_FRAME_ONLY = "frame_only";
-    /** 外壳配色 index：0=16Bit 原色，1=Black，2=GC（与 FrameComposer 资产顺序一致；旧版 3=冰蓝/4=透紫已下线）。 */
+    /** 外壳配色 index：0=灰彩(16Bit)，1=黑色，2=紫色(GC)，3=紫透(透明紫水晶)（与 FrameComposer 资产顺序一致；旧版冰蓝/透紫已下线）。 */
     public static final String KEY_COLOR = "frame_color";
 
     public static final String SAVE_DIR = "Pictures/RPDLShot";
@@ -96,10 +96,10 @@ public final class CaptureController {
         return ctx.getSharedPreferences(PREFS, 0).getInt(KEY_MODE, MODE_BOTH);
     }
 
-    /** 当前外壳配色 index（未设置或越界时回退 0=16Bit 原色；旧版 3=冰蓝/4=透紫已下线，读到也兜底为 0）。 */
+    /** 当前外壳配色 index（未设置或越界时回退 0=灰彩；旧版冰蓝/透紫已下线，读到也兜底为 0）。 */
     public static int getColor(Context ctx) {
         int c = ctx.getSharedPreferences(PREFS, 0).getInt(KEY_COLOR, 0);
-        return (c >= 0 && c <= 2) ? c : 0;
+        return (c >= 0 && c <= 3) ? c : 0;
     }
 
     /** 按当前设置里的模式截图。 */

@@ -32,9 +32,10 @@
     <string name="color_label">外壳颜色</string>
     <string name="color_hint">仅「上下双屏 + 带壳合成」开启时可选；颜色只影响带壳合成图，上下屏原图不变。</string>
     <string-array name="colors">
-        <item>16Bit</item>
+        <item>灰彩</item>
         <item>黑色</item>
-        <item>GC紫</item>
+        <item>紫色</item>
+        <item>紫透</item>
     </string-array>
 
     <string name="ball_switch">悬浮球（游戏内一键截图）</string>

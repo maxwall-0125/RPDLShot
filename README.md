@@ -1,16 +1,16 @@
 # RPDLShot — Retroid Pocket Duo Lite 双屏一键截图
 
-**最新版本 v1.5.6（versionCode 13）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
+**最新版本 v1.5.7（versionCode 14）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
 
 为 Retroid Pocket Duo Lite（Android 15，主屏 1920×1080 / 副屏 1280×960）制作的双屏截图工具。
 基于 [DDS-Shot](https://github.com/bestoko/DDS-Shot) 的 Shizuku + `screencap` 方案，参考
 [DualCap](https://github.com/Maditer/DualCap) 的悬浮交互，针对 RP Duo Lite 的双屏分辨率与
-SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设置磁贴、真机外壳带壳合成与 **3 种官方配色外壳（16Bit / Black / GC）**。
+SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设置磁贴、真机外壳带壳合成与 **4 种外壳配色（灰彩 / 黑色 / 紫色 / 紫透）**。
 
 <p align="center">
-  <img src="docs/screenshots/frame-colors.png" alt="RPDLShot v1.5.6 三色外壳真机总览：16Bit / Black / GC" width="760">
+  <img src="docs/screenshots/frame-colors.png" alt="RPDLShot v1.5.7 四色外壳真机总览：灰彩 / 黑色 / 紫色 / 紫透" width="760">
 </p>
-<p align="center"><i>v1.5.6 起提供 16Bit 原色 / Black 黑 / GC 靛蓝紫三种外壳，主界面一键切换，外壳外统一白底</i></p>
+<p align="center"><i>v1.5.7 起提供 灰彩 / 黑色 / 紫色 / 紫透 四种外壳，主界面一键切换，外壳外统一白底</i></p>
 
 - 包名：`io.github.maxwall.rpdlshot`
 - minSdk 30 / targetSdk 34 / compileSdk 36
@@ -19,7 +19,7 @@ SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设
 ## 功能
 
 - 一次同时截上下两块屏，也可只截主屏 / 只截副屏（主界面单选，或悬浮球长按临时切换）。
-- **v1.5.6 三种外壳配色**：带壳合成图支持 16Bit 原色 / Black 黑 / GC 靛蓝紫，主界面色块卡片一键切换、选择记忆；三色共用同一张标定底图离线换色，坐标 / 按键 / 边缘完全一致；按键 / 摇杆采用部件级精确蒙版贴合键体，边缘干净无白边毛边，GC 另按官方渲染图还原按键配色（白十字键 / 白左摇杆帽 / 黄右摇杆帽，X·Y 白键、A 绿、B 红），外壳外统一为白底。
+- **v1.5.7 四种外壳配色**：带壳合成图支持 灰彩 / 黑色 / 紫色 / 紫透，主界面色块卡片一键切换、选择记忆；前三色共用同一张标定底图离线换色，坐标 / 按键 / 边缘完全一致，按键 / 摇杆采用部件级精确蒙版贴合键体，边缘干净无白边毛边，紫色另按官方渲染图还原按键配色（白十字键 / 白左摇杆帽 / 黄右摇杆帽，X·Y 白键、A 绿、B 红）；**紫透**为 AI 半透明紫水晶壳，烟熏紫透明质感、深色摇杆与紫键帽；外壳外统一为白底。
 - 三种触发方式：
   1. 主界面「立即截图（双屏）」按钮（自动退到后台，避免截到设置页）；
   2. 可拖动悬浮球：单击按当前模式截图，长按弹出「截双屏 / 仅主屏 / 仅副屏 / 设置 / 关闭悬浮球」菜单，位置记忆；
@@ -31,14 +31,14 @@ SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设
 ## 截图预览
 
 <p align="center">
-  <img src="docs/screenshots/frame-colors.png" alt="v1.5.6 三色外壳真机总览" width="760">
+  <img src="docs/screenshots/frame-colors.png" alt="v1.5.7 四色外壳真机总览" width="760">
 </p>
-<p align="center"><i>v1.5.6 三色外壳真机合成总览（同一组双屏画面）：16Bit / Black / GC</i></p>
+<p align="center"><i>v1.5.7 四色外壳真机合成总览（同一组双屏画面）：灰彩 / 黑色 / 紫色 / 紫透</i></p>
 
 <p align="center">
-  <img src="docs/screenshots/color-picker.png" alt="v1.5.6 主界面外壳颜色选择条" width="720">
+  <img src="docs/screenshots/color-picker.png" alt="v1.5.7 主界面外壳颜色选择条" width="720">
 </p>
-<p align="center"><i>主界面「外壳颜色」三色卡片（16Bit / 黑色 / GC紫），选中带青色描边，选择自动记忆</i></p>
+<p align="center"><i>主界面「外壳颜色」卡片（灰彩 / 黑色 / 紫色 / 紫透），选中带青色描边，选择自动记忆</i></p>
 
 <p align="center">
   <img src="docs/screenshots/icon-pixel.png" alt="v1.5.3 像素风矢量桌面图标（Thor 启动器 3D 卡片）" width="720">
@@ -123,19 +123,20 @@ sdk.dir=/path/to/Android/Sdk
 叠加玻璃反光，导出 DDS-Shot 风格的「外壳 + 双屏」合成图。贴入采用铺满标定屏幕框（FILL），
 无黑边、不裁切画面；默认同时保留原图 `_main` / `_sub`，也可打开「仅保存带壳合成图」开关只留 `_frame.png`。
 
-**v1.5.6 外壳配色**：主界面「外壳颜色」提供 16Bit 原色（默认）、Black 黑、GC 靛蓝紫三种，选择存入
-`frame_color` 偏好并记忆，四个触发入口统一继承。三色共用同一张 1384×1704 标定底图离线换色
-（`assets/frame_*.webp`），屏幕坐标与按键完全一致；颜色只影响 `_frame.png`，不影响上下屏原图，文件名也不带
-颜色后缀，外壳外统一为白底。其中 **GC 靛蓝紫** 按官方渲染图做了部件级换色：白色十字键、白色左摇杆帽、
-黄色右摇杆帽，ABXY 为 X/Y 白键、A 绿、B 红（黑色垫圈保留）；十字键采用解析 SDF 几何重建，边缘平滑无白边毛边。
+**v1.5.7 外壳配色**：主界面「外壳颜色」提供 灰彩（默认）、黑色、紫色、紫透四种，选择存入
+`frame_color` 偏好并记忆，四个触发入口统一继承。四者均为 1384×1704 同几何底图（`assets/frame_*.webp`），
+屏幕坐标与按键完全一致；颜色只影响 `_frame.png`，不影响上下屏原图，文件名也不带颜色后缀，外壳外统一为白底。
+其中 **紫色** 按官方渲染图做了部件级换色：白色十字键、白色左摇杆帽、黄色右摇杆帽，ABXY 为 X/Y 白键、A 绿、
+B 红（黑色垫圈保留），十字键采用解析 SDF 几何重建，边缘平滑无白边毛边；**紫透** 为 AI 生成的半透明紫水晶壳，
+烟熏紫透明质感、深色摇杆与紫键帽。
 
 > 版本说明：v1.5.4 曾尝试「透明底 + 紧贴裁剪」去除外壳四周白底，因真机效果有瑕疵已回退；
-> v1.5.6 以稳定的 v1.5.3 白底几何为基线，提供 16Bit / Black / GC 三种外壳配色（GC 按官方渲染图部件级换色、
-> 外壳外统一白底），十字键用解析 SDF 几何重建以消除键周毛边，并保留冷启动 Toast 修复。
+> v1.5.7 以稳定的 v1.5.3 白底几何为基线，提供 灰彩 / 黑色 / 紫色 / 紫透 四种外壳配色（紫色按官方渲染图部件级换色、
+> 外壳外统一白底，十字键用解析 SDF 几何重建以消除键周毛边；紫透为 AI 半透明紫水晶壳），并保留冷启动 Toast 修复。
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.5.6-debug.apk`，
+前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.5.7-debug.apk`，
 覆盖安装即可（同包名 `io.github.maxwall.rpdlshot`，Shizuku 授权与设置均保留）。
 
 ## 致谢与许可

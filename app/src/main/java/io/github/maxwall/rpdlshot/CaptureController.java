@@ -52,6 +52,8 @@ public final class CaptureController {
     public static final String KEY_FRAME_ONLY = "frame_only";
     /** 外壳配色 index：0=灰彩(16Bit)，1=黑色，2=紫色(GC)，3=紫透(透明紫水晶)，4=蓝透(透明冰蓝水晶)（与 FrameComposer 资产顺序一致；旧版冰蓝/透紫已下线）。 */
     public static final String KEY_COLOR = "frame_color";
+    /** 启动时是否自动检查更新（默认开启）。 */
+    public static final String KEY_AUTO_UPDATE = "auto_update";
 
     public static final String SAVE_DIR = "Pictures/RPDLShot";
     private static final String TAG = "RPDLShot";

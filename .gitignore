@@ -9,3 +9,6 @@ local.properties
 *.p12
 .env
 *.log
+keystore.properties
+keystore/
+*.bak

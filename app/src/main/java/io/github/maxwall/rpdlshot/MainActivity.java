@@ -1,6 +1,7 @@
 package io.github.maxwall.rpdlshot;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -17,12 +18,15 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.io.File;
 
 import rikka.shizuku.Shizuku;
 
@@ -43,8 +47,18 @@ public class MainActivity extends Activity {
     private Switch soundSwitch;
     private Switch frameSwitch;
     private Switch frameOnlySwitch;
+    private Switch autoUpdateSwitch;
+    private Button checkUpdateBtn;
     private RadioGroup modeGroup;
     private RadioGroup colorGroup;
+
+    // 应用内更新状态
+    private AlertDialog downloadDialog;
+    private ProgressBar downloadProgress;
+    private TextView downloadText;
+    private UpdateInfo pendingUpdate;
+    private boolean checkingUpdate = false;
+    private boolean autoCheckDone = false;
 
     /** 外壳颜色卡片底色（与 strings 的 colors 数组、FrameComposer 资产顺序一致）。 */
     private static final int[] COLOR_CARD_BG = {
@@ -126,6 +140,7 @@ public class MainActivity extends Activity {
         FloatingBallService.modeChangedListener = this::syncModeGroup;
         ensureBallService();
         consumePendingCapture();
+        maybeAutoCheckUpdate();
     }
 
     @Override
@@ -166,6 +181,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permListener);
         handler.removeCallbacksAndMessages(null);
+        dismissDownloadDialog();
         super.onDestroy();
     }
 
@@ -356,6 +372,35 @@ public class MainActivity extends Activity {
         dirHint.setTextColor(0xFF8FA6BC);
         dirHint.setPadding(0, dp(14), 0, 0);
         panel.addView(dirHint);
+
+        // ---------- 应用内更新 ----------
+        TextView updateLabel = sectionLabel(R.string.update_section);
+        panel.addView(updateLabel);
+
+        TextView versionView = new TextView(this);
+        versionView.setTextSize(13);
+        versionView.setTextColor(0xFF9FB3C8);
+        versionView.setText(getString(R.string.update_version_label,
+                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE));
+        panel.addView(versionView);
+
+        autoUpdateSwitch = new Switch(this);
+        autoUpdateSwitch.setText(R.string.update_auto_switch);
+        autoUpdateSwitch.setTextSize(17);
+        autoUpdateSwitch.setTextColor(0xFFE8EEF5);
+        autoUpdateSwitch.setPadding(0, dp(8), 0, 0);
+        autoUpdateSwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
+                .getBoolean(CaptureController.KEY_AUTO_UPDATE, true));
+        autoUpdateSwitch.setOnCheckedChangeListener((b, on) ->
+                getSharedPreferences(CaptureController.PREFS, 0)
+                        .edit().putBoolean(CaptureController.KEY_AUTO_UPDATE, on).apply());
+        panel.addView(autoUpdateSwitch);
+
+        checkUpdateBtn = new Button(this);
+        checkUpdateBtn.setText(R.string.update_check_button);
+        checkUpdateBtn.setOnClickListener(v -> checkForUpdate(true));
+        panel.addView(checkUpdateBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(panel);
@@ -616,5 +661,134 @@ public class MainActivity extends Activity {
                         Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                     }
                 }), 550);
+    }
+
+    // ==================== 应用内更新 ====================
+
+    /** 启动时按开关静默检查一次；有更新才弹窗，无更新 / 失败不打扰。 */
+    private void maybeAutoCheckUpdate() {
+        if (autoCheckDone) return;
+        boolean auto = getSharedPreferences(CaptureController.PREFS, 0)
+                .getBoolean(CaptureController.KEY_AUTO_UPDATE, true);
+        if (!auto) return;
+        autoCheckDone = true;
+        handler.postDelayed(() -> checkForUpdate(false), 800);
+    }
+
+    private void checkForUpdate(boolean manual) {
+        if (checkingUpdate) return;
+        checkingUpdate = true;
+        UpdateChecker.check(this, new UpdateChecker.Callback() {
+            @Override
+            public void onUpdateAvailable(UpdateInfo info) {
+                checkingUpdate = false;
+                pendingUpdate = info;
+                showUpdateAvailable(info);
+            }
+
+            @Override
+            public void onUpToDate() {
+                checkingUpdate = false;
+                if (manual) {
+                    Toast.makeText(MainActivity.this, R.string.update_latest, Toast.LENGTH_SHORT).show();
+                }
+            }
+
+            @Override
+            public void onError(String message) {
+                checkingUpdate = false;
+                if (manual) {
+                    Toast.makeText(MainActivity.this, R.string.update_check_failed, Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+    }
+
+    private void showUpdateAvailable(UpdateInfo info) {
+        String title = getString(R.string.update_new_title, info.versionName);
+        String msg = info.notes == null || info.notes.isEmpty() ? "" : info.notes;
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(msg)
+                .setCancelable(true)
+                .setPositiveButton(R.string.update_now, (d, w) -> startDownload(info))
+                .setNegativeButton(R.string.update_later, null)
+                .show();
+    }
+
+    private void startDownload(UpdateInfo info) {
+        showDownloadDialog();
+        ApkDownloader.download(this, info, new ApkDownloader.Callback() {
+            @Override
+            public void onProgress(long downloaded, long total) {
+                if (downloadProgress != null) {
+                    long totalSafe = total > 0 ? total : 100;
+                    downloadProgress.setMax((int) totalSafe);
+                    downloadProgress.setProgress((int) Math.min(downloaded, totalSafe));
+                    int kbD = (int) (downloaded / 1024);
+                    int kbT = (int) (total / 1024);
+                    downloadText.setText(getString(R.string.update_download_progress, kbD, kbT));
+                }
+            }
+
+            @Override
+            public void onSuccess(File apk) {
+                dismissDownloadDialog();
+                installUpdate(apk);
+            }
+
+            @Override
+            public void onError(String message) {
+                dismissDownloadDialog();
+                Toast.makeText(MainActivity.this, R.string.update_download_failed, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void installUpdate(File apk) {
+        UpdateInstaller.install(this, apk, new UpdateInstaller.Callback() {
+            @Override
+            public void onSilentSuccess() {
+                Toast.makeText(MainActivity.this, R.string.update_silent_success, Toast.LENGTH_LONG).show();
+            }
+
+            @Override
+            public void onFallbackToSystem(File apkFile) {
+                UpdateInstaller.launchSystemInstaller(MainActivity.this, apkFile);
+            }
+
+            @Override
+            public void onError(String message) {
+                Toast.makeText(MainActivity.this, R.string.update_install_failed, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void showDownloadDialog() {
+        dismissDownloadDialog();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(16), dp(20), dp(8));
+        downloadProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        downloadProgress.setMax(100);
+        downloadText = new TextView(this);
+        downloadText.setPadding(0, dp(10), 0, 0);
+        downloadText.setText(R.string.update_downloading);
+        box.addView(downloadProgress);
+        box.addView(downloadText);
+        downloadDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.update_downloading)
+                .setView(box)
+                .setCancelable(false)
+                .show();
+    }
+
+    private void dismissDownloadDialog() {
+        if (downloadDialog != null && downloadDialog.isShowing()) {
+            downloadDialog.dismiss();
+        }
+        downloadDialog = null;
+        downloadProgress = null;
+        downloadText = null;
     }
 }

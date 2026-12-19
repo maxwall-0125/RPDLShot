@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 更新 APK 下载到应用 cache 目录，供系统安装器读取 -->
+    <cache-path name="update-cache" path="update" />
+    <files-path name="update-files" path="update" />
+    <external-files-path name="update-ext-files" path="update" />
+    <external-cache-path name="update-ext-cache" path="update" />
+</paths>

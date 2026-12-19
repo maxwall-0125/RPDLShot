@@ -1,6 +1,6 @@
 # RPDLShot — Retroid Pocket Duo Lite 双屏一键截图
 
-**最新版本 v1.5.8（versionCode 15）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
+**最新版本 v1.5.9（versionCode 16）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
 
 为 Retroid Pocket Duo Lite（Android 15，主屏 1920×1080 / 副屏 1280×960）制作的双屏截图工具。
 基于 [DDS-Shot](https://github.com/bestoko/DDS-Shot) 的 Shizuku + `screencap` 方案，参考
@@ -27,6 +27,7 @@ SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设
 - 桌面长按图标快捷方式「立即截图」（`rpdl://capture`），应用已在前台时也能触发。
 - 无论哪种触发方式，截图瞬间都会自动隐藏悬浮球，不会把球截进画面（截完自动恢复）。
 - 成功提示音（可关）、后台截图结果通知。
+- **应用内自动更新（v1.5.9）**：启动后按开关静默检查 GitHub Releases 最新正式版，也可在主界面手动点「检查更新」；发现新版本弹窗提示，后台下载并校验大小 / MD5，优先经 Shizuku 静默覆盖安装，Shizuku 不可用时回退系统安装器由用户确认。自动检查可在主界面开关关闭。
 
 ## 截图预览
 
@@ -98,8 +99,14 @@ Shizuku UserService 运行在 shell 身份的独立进程，通过 AIDL 向 App 
 ./gradlew :app:assembleDebug
 # 产物：app/build/outputs/apk/debug/app-debug.apk
 
+./gradlew :app:assembleRelease
+# 产物：app/build/outputs/apk/release/app-release.apk（固定发布签名）
+
 # 或用 Android Studio 打开本目录，直接 Run
 ```
+
+Release 包使用固定发布签名：密钥配置写在仓库根 `keystore.properties`（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`），
+密钥库 `keystore/*.jks` 与 `keystore.properties` 均已 gitignore、不随源码分发；缺密钥时 release 构建回退 debug 签名，保证干净 clone 可编译。
 
 `local.properties` 需自行写入本机 SDK 路径（该文件不随源码分发）：
 
@@ -133,11 +140,13 @@ B 红（黑色垫圈保留），十字键采用解析 SDF 几何重建，边缘�
 > 版本说明：v1.5.4 曾尝试「透明底 + 紧贴裁剪」去除外壳四周白底，因真机效果有瑕疵已回退；
 > v1.5.8 以稳定的 v1.5.3 白底几何为基线，提供 灰彩 / 黑色 / 紫色 / 紫透 / 蓝透 五种外壳配色（紫色按官方渲染图部件级换色、
 > 外壳外统一白底，十字键用解析 SDF 几何重建以消除键周毛边；紫透为 AI 半透明紫水晶壳，蓝透为半透明冰青绿水晶壳），并保留冷启动 Toast 修复。
+> **v1.5.9** 新增应用内自动更新（GitHub Releases API 检查、下载校验、Shizuku 静默安装 / 系统安装器兜底），并固化发布签名以便后续覆盖升级。
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.5.8-debug.apk`，
-覆盖安装即可（同包名 `io.github.maxwall.rpdlshot`，Shizuku 授权与设置均保留）。
+前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.5.9-release.apk`，
+覆盖安装即可（同包名 `io.github.maxwall.rpdlshot`，自 v1.5.9 起使用固定发布签名，后续版本可直接覆盖升级；Shizuku 授权与设置均保留）。
+也可在 App 内「更新」区块点「检查更新」，由应用自动下载并安装新版本。
 
 ## 致谢与许可
 

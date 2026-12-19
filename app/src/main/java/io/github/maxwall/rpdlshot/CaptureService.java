@@ -61,6 +61,65 @@ public final class CaptureService extends ICapture.Stub {
         System.exit(0);
     }
 
+    /**
+     * 经 Shizuku shell 进程执行 {@code pm install -r <apk>} 覆盖安装更新包。
+     * 由 UserService（shell 身份）调用；实际安装由 system_server 完成，可读应用私有目录。
+     *
+     * @return 0 安装成功；1 pm 退出码非 0；2 输出未确认 Success；-1 异常
+     */
+    @Override
+    public int installApk(String apkPath) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder("pm", "install", "-r", apkPath).start();
+
+            StringBuilder outBuf = new StringBuilder();
+            StringBuilder errBuf = new StringBuilder();
+            Thread outDrain = drain(p.getInputStream(), outBuf);
+            Thread errDrain = drain(p.getErrorStream(), errBuf);
+            outDrain.setDaemon(true);
+            errDrain.setDaemon(true);
+            outDrain.start();
+            errDrain.start();
+
+            boolean finished = p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS);
+            if (!finished) {
+                p.destroy();
+                Log.e(TAG, "pm install timeout: " + apkPath);
+                return -1;
+            }
+            int code = p.exitValue();
+            try {
+                outDrain.join(1000);
+                errDrain.join(1000);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+            String out = outBuf.toString();
+            Log.i(TAG, "pm install exit=" + code + " out=" + out + " err=" + errBuf);
+            if (code == 0 && out.contains("Success")) return 0;
+            return out.contains("Success") ? 0 : 1;
+        } catch (Exception e) {
+            Log.e(TAG, "installApk failed: " + apkPath, e);
+            return -1;
+        } finally {
+            if (p != null) p.destroy();
+        }
+    }
+
+    private Thread drain(InputStream in, StringBuilder buf) {
+        return new Thread(() -> {
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(in,
+                    java.nio.charset.StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null && buf.length() < 2000) {
+                    buf.append(line).append('\n');
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     /** 解析 dumpsys display 中所有 local: 内置屏，返回 sfId + 物理分辨率 + 名称。 */
     private List<Disp> parseLocalDisplays() throws IOException {
         List<Disp> out = new ArrayList<>();

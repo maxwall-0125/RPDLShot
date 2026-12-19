@@ -75,4 +75,20 @@
 
     <string name="shortcut_capture">立即截图</string>
     <string name="shortcut_settings">截图设置</string>
+
+    <!-- 应用内更新 -->
+    <string name="update_section">更新</string>
+    <string name="update_auto_switch">自动检查更新</string>
+    <string name="update_check_button">检查更新</string>
+    <string name="update_version_label">当前版本：%1$s（versionCode %2$d）</string>
+    <string name="update_latest">已是最新版本。</string>
+    <string name="update_new_title">发现新版本：%1$s</string>
+    <string name="update_now">立即更新</string>
+    <string name="update_later">稍后</string>
+    <string name="update_downloading">正在下载更新…</string>
+    <string name="update_download_progress">%1$d / %2$d KB</string>
+    <string name="update_download_failed">更新下载失败，请重试。</string>
+    <string name="update_check_failed">检查更新失败，请稍后再试。</string>
+    <string name="update_install_failed">安装失败，请重试或前往 Release 页面下载。</string>
+    <string name="update_silent_success">正在安装更新…</string>
 </resources>

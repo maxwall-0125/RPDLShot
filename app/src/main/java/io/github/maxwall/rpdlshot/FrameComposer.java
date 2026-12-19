@@ -43,6 +43,9 @@ public final class FrameComposer {
     };
     private static final int COLOR_DEFAULT = 0;
 
+    /** 各配色原始底图只读缓存：webp 只解压解码一次，每次合成时拷贝一份可变副本，省去重复解压。 */
+    private static final Bitmap[] FRAME_CACHE = new Bitmap[COLOR_ASSETS.length];
+
     /** 标定基准尺寸（离线底图的像素尺寸）。 */
     private static final float BASE_W = 1384f;
     private static final float BASE_H = 1704f;
@@ -65,11 +68,16 @@ public final class FrameComposer {
             return null;
         }
         int c = normalizeColor(color);
-        Bitmap frame = decodeFrame(ctx, c);
-        if (frame == null && c != COLOR_DEFAULT) {
+        Bitmap base = getBaseFrame(ctx, c);
+        if (base == null && c != COLOR_DEFAULT) {
             // 指定配色资产缺失/解码失败时回退到默认灰彩，保证仍能出图
-            frame = decodeFrame(ctx, COLOR_DEFAULT);
+            base = getBaseFrame(ctx, COLOR_DEFAULT);
         }
+        if (base == null) {
+            return null;
+        }
+        // 拷贝一份可变副本在其上绘制；缓存的原始底图保持只读，不被污染。
+        Bitmap frame = base.copy(Bitmap.Config.ARGB_8888, true);
         if (frame == null) {
             return null;
         }
@@ -111,6 +119,18 @@ public final class FrameComposer {
             return COLOR_DEFAULT;
         }
         return color;
+    }
+
+    /** 取配色底图（命中缓存直接返回，否则解码并缓存）。返回的底图仅供只读，勿直接在其上绘制。 */
+    private static Bitmap getBaseFrame(Context ctx, int color) {
+        int c = normalizeColor(color);
+        Bitmap cached = FRAME_CACHE[c];
+        if (cached != null && !cached.isRecycled()) {
+            return cached;
+        }
+        Bitmap bmp = decodeFrame(ctx, c);
+        FRAME_CACHE[c] = bmp;
+        return bmp;
     }
 
     private static Bitmap decodeFrame(Context ctx, int color) {

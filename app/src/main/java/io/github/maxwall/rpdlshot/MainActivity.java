@@ -2,10 +2,16 @@ package io.github.maxwall.rpdlshot;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -17,14 +23,16 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CompoundButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.core.content.res.ResourcesCompat;
 
 import java.io.File;
 
@@ -32,13 +40,30 @@ import rikka.shizuku.Shizuku;
 
 /**
  * 主界面：Shizuku 授权状态、截图模式、带壳合成开关、悬浮球开关、提示音、一键截图、磁贴引导。
- * 布局：上方可滚动设置区 + 底部固定的“立即截图”按钮，保证主操作始终可见。
+ * 布局：浅色卡片分组，上方可滚动设置区 + 底部固定的“立即截图”按钮，保证主操作始终可见。
  * 桌面长按图标快捷方式 rpdl://capture 可直接触发截图（含应用已在前台的 onNewIntent 情况）。
  */
 public class MainActivity extends Activity {
 
     private static final int REQ_SHIZUKU = 1001;
     private static final int REQ_NOTIF = 1002;
+
+    // ---------- 浅色主题配色 ----------
+    private static final int BG_ROOT        = 0xFFF1F3F7; // 页面背景
+    private static final int CARD_BG        = 0xFFFFFFFF; // 卡片白
+    private static final int CARD_STROKE    = 0xFFE3E7EE; // 卡片描边
+    private static final int ROW_DIVIDER    = 0xFFECEFF3; // 行分隔线
+    private static final int TEXT_TITLE     = 0xFF1A2230; // 标题 / 主文字
+    private static final int TEXT_BODY      = 0xFF333D4D; // 正文
+    private static final int TEXT_SUB       = 0xFF5C6675; // 副文字
+    private static final int TEXT_HINT      = 0xFF8A93A3; // 弱标签 / 提示
+    private static final int ACCENT         = 0xFF1F9E8C; // 强调青绿
+    private static final int ACCENT_DARK    = 0xFF1F8F82;
+    private static final int ACCENT_LIGHT   = 0xFF2BB3A3;
+    private static final int UNCHECK_STROKE = 0xFFDDE3EA;
+    private static final int BADGE_BG       = 0xFFE7F5F1;
+    private static final int STATE_OFF      = 0xFFE0564B;
+    private static final int STATE_NO_PERM  = 0xFFE0A82E;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView statusView;
@@ -49,7 +74,7 @@ public class MainActivity extends Activity {
     private Switch frameOnlySwitch;
     private Switch autoUpdateSwitch;
     private Button checkUpdateBtn;
-    private RadioGroup modeGroup;
+    private RadioGroup modeRow;
     private RadioGroup colorGroup;
 
     // 应用内更新状态
@@ -57,6 +82,10 @@ public class MainActivity extends Activity {
     private ProgressBar downloadProgress;
     private TextView downloadText;
     private UpdateInfo pendingUpdate;
+    private ApkDownloader.Task downloadTask;
+    private boolean downloadInBackground = false;
+    private static final int UPDATE_NOTIF_ID = 2003;
+    private static final String UPDATE_CHANNEL = "update_download";
     private boolean checkingUpdate = false;
     private boolean autoCheckDone = false;
 
@@ -65,8 +94,8 @@ public class MainActivity extends Activity {
             0xFFD6D1CC, // 0 灰彩（原 16Bit）浅暖灰
             0xFF2B2C31, // 1 黑色 深炭灰
             0xFF5E62A8, // 2 紫色（原 GC）靛蓝紫（按官方渲染图校准后的外壳主色加深版）
-            0xFF6E4E86, // 3 紫透 烟熏紫（半透明紫水晶壳）
-            0xFF3E7A74  // 4 蓝透 冰青绿（半透明冰蓝水晶壳）
+            0xFF7E6F8C, // 3 紫透 中深烟熏紫（半透明紫水晶壳主体）
+            0xFFB4CDD2  // 4 蓝透 浅青灰（半透明冰蓝水晶壳主体）
     };
     /** 卡片文字色：浅底用深字、深底用白字，保证对比度。 */
     private static final int[] COLOR_CARD_TEXT = {
@@ -74,7 +103,13 @@ public class MainActivity extends Activity {
             0xFFFFFFFF,
             0xFFFFFFFF,
             0xFFFFFFFF,
-            0xFFFFFFFF
+            0xFF2A2A2E
+    };
+    /** 透色外壳水晶渐变（TL→BR 高光→主体→暗部），仅紫透/蓝透使用。 */
+    private static final int[][] COLOR_CARD_GRADIENT = {
+            null, null, null,
+            {0xFFA99BB7, 0xFF7E6F8C, 0xFF675977}, // 3 紫透
+            {0xFFDCEEF0, 0xFFB4CDD2, 0xFF9DBFC6}  // 4 蓝透
     };
 
     private boolean pendingCapture = false;
@@ -185,86 +220,149 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    private void buildUi() {
-        int pad = dp(20);
+    // ==================== 界面构建 ====================
 
-        // 根布局：纵向，上方滚动区 weight=1，底部固定按钮
+    private void buildUi() {
+        int pad = dp(16);
+
+        // 根布局：纵向 —— 通栏头部 + 双栏主体(weight=1) + 通栏主按钮，单屏不滚动
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFF132234);
+        root.setBackgroundColor(BG_ROOT);
 
-        // ---------- 可滚动设置区 ----------
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(pad, dp(16), pad, pad);
+        // ---------- 头部通栏：标题 + 状态徽章 ----------
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(pad, dp(10), pad, dp(6));
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
 
         TextView title = new TextView(this);
-        title.setText(R.string.title);
-        title.setTextColor(0xFF6BE4CA);
-        title.setTextSize(23);
-        panel.addView(title);
+        title.setText(R.string.app_name);
+        title.setTextSize(20);
+        title.setTextColor(TEXT_TITLE);
+        title.setTypeface(loadPixelTypeface(), Typeface.BOLD);
+        left.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText(R.string.tile_label);
+        subtitle.setTextSize(13);
+        subtitle.setTextColor(ACCENT);
+        subtitle.setPadding(0, dp(2), 0, 0);
+        left.addView(subtitle);
+
+        header.addView(left, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         statusView = new TextView(this);
-        statusView.setTextSize(15);
-        statusView.setPadding(0, dp(8), 0, dp(4));
-        panel.addView(statusView);
+        statusView.setTextSize(13);
+        statusView.setGravity(Gravity.CENTER);
+        statusView.setPadding(dp(12), dp(7), dp(12), dp(7));
+        header.addView(statusView);
+        root.addView(header);
 
+        // Shizuku 授权按钮（未就绪时通栏显示，就绪后 GONE 不占高度）
         shizukuBtn = new Button(this);
         shizukuBtn.setText(R.string.shizuku_action);
+        shizukuBtn.setTextColor(ACCENT);
+        shizukuBtn.setBackground(cardStrokeBg(ACCENT));
+        shizukuBtn.setAllCaps(false);
         shizukuBtn.setOnClickListener(v -> onShizukuButton());
-        panel.addView(shizukuBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
+        btnLp.leftMargin = pad;
+        btnLp.rightMargin = pad;
+        btnLp.bottomMargin = dp(6);
+        root.addView(shizukuBtn, btnLp);
 
-        // 模式
-        TextView modeLabel = sectionLabel(R.string.mode_label);
-        panel.addView(modeLabel);
-        modeGroup = new RadioGroup(this);
-        modeGroup.setOrientation(RadioGroup.VERTICAL);
+        // ---------- 双栏主体 ----------
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        body.setPadding(pad, dp(2), pad, dp(2));
+
+        LinearLayout leftCol = new LinearLayout(this);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        colLp.rightMargin = dp(5);
+        leftCol.setLayoutParams(colLp);
+
+        LinearLayout rightCol = new LinearLayout(this);
+        rightCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams rightColLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        rightColLp.leftMargin = dp(5);
+        rightCol.setLayoutParams(rightColLp);
+
+        root.addView(body, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // ---------- 卡片：截图模式（横向三列） ----------
+        LinearLayout modeCard = newCard();
+        modeCard.addView(cardLabel(R.string.mode_label));
+        modeRow = new RadioGroup(this);
+        modeRow.setOrientation(RadioGroup.HORIZONTAL);
+        int[] modeIcons = {R.drawable.ic_mode_both, R.drawable.ic_mode_main, R.drawable.ic_mode_sub};
         String[] modes = getResources().getStringArray(R.array.modes);
-        int currentMode = CaptureController.getMode(this);
         for (int i = 0; i < modes.length; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setId(i);
             rb.setText(modes[i]);
-            rb.setTextSize(17);
-            rb.setTextColor(0xFFE8EEF5);
-            rb.setChecked(i == currentMode);
-            modeGroup.addView(rb);
+            rb.setTextSize(12);
+            rb.setTextColor(TEXT_SUB);
+            rb.setGravity(Gravity.CENTER);
+            rb.setSingleLine(true);
+            rb.setButtonDrawable(null);
+            rb.setCompoundDrawablesWithIntrinsicBounds(0, modeIcons[i], 0, 0);
+            rb.setCompoundDrawablePadding(dp(4));
+            rb.setPadding(0, dp(4), 0, dp(4));
+            RadioGroup.LayoutParams mp = new RadioGroup.LayoutParams(0, dp(58), 1f);
+            mp.setMargins(dp(4), 0, dp(4), 0);
+            modeRow.addView(rb, mp);
+            rb.setChecked(i == CaptureController.getMode(this));
         }
-        modeGroup.setOnCheckedChangeListener((g, id) -> {
+        modeRow.setOnCheckedChangeListener((g, id) -> {
             getSharedPreferences(CaptureController.PREFS, 0)
                     .edit().putInt(CaptureController.KEY_MODE, id).apply();
             syncFrameOnlySwitch();
+            updateModeCards();
         });
-        panel.addView(modeGroup);
+        modeCard.addView(modeRow);
+        LinearLayout.LayoutParams modeLp = colCardLp();
+        modeLp.weight = 1.15f;
+        leftCol.addView(modeCard, modeLp);
 
-        // 带壳合成（仅“上下双屏”模式生效）
-        frameSwitch = new Switch(this);
-        frameSwitch.setText(R.string.frame_switch);
-        frameSwitch.setTextSize(17);
-        frameSwitch.setTextColor(0xFFE8EEF5);
-        frameSwitch.setPadding(0, dp(8), 0, 0);
+        // ---------- 卡片：带壳合成 ----------
+        LinearLayout frameCard = newCard();
+        frameSwitch = newSwitch(R.string.frame_switch);
         frameSwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
                 .getBoolean(CaptureController.KEY_FRAME, true));
         frameSwitch.setOnCheckedChangeListener((b, on) -> {
             getSharedPreferences(CaptureController.PREFS, 0)
                     .edit().putBoolean(CaptureController.KEY_FRAME, on).apply();
+            tintSwitch(frameSwitch, on);
             syncFrameOnlySwitch();
         });
-        panel.addView(frameSwitch);
+        frameCard.addView(frameSwitch);
 
-        TextView frameHint = new TextView(this);
-        frameHint.setText(R.string.frame_hint);
-        frameHint.setTextSize(13);
-        frameHint.setTextColor(0xFF9FB3C8);
-        frameHint.setPadding(0, dp(2), 0, 0);
-        frameHint.setLineSpacing(dp(2), 1f);
-        panel.addView(frameHint);
+        frameCard.addView(divider());
 
-        // 外壳颜色（仅“上下双屏 + 带壳合成”开启时可操作）：色块卡片单选
-        TextView colorLabel = sectionLabel(R.string.color_label);
-        panel.addView(colorLabel);
+        frameOnlySwitch = newSwitch(R.string.frame_only_switch);
+        frameOnlySwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
+                .getBoolean(CaptureController.KEY_FRAME_ONLY, false));
+        frameOnlySwitch.setOnCheckedChangeListener((b, on) -> {
+            getSharedPreferences(CaptureController.PREFS, 0)
+                    .edit().putBoolean(CaptureController.KEY_FRAME_ONLY, on).apply();
+            tintSwitch(frameOnlySwitch, on);
+        });
+        frameCard.addView(frameOnlySwitch);
+        leftCol.addView(frameCard, colCardLp());
 
+        // ---------- 卡片：外壳颜色 ----------
+        LinearLayout colorCard = newCard();
+        colorCard.addView(cardLabel(R.string.color_label));
         colorGroup = new RadioGroup(this);
         colorGroup.setOrientation(RadioGroup.HORIZONTAL);
         String[] colorNames = getResources().getStringArray(R.array.colors);
@@ -273,13 +371,13 @@ public class MainActivity extends Activity {
             RadioButton rb = new RadioButton(this);
             rb.setId(i);
             rb.setText(colorNames[i]);
-            rb.setTextSize(12);
+            rb.setTextSize(11);
             rb.setGravity(Gravity.CENTER);
             rb.setSingleLine(true);
             rb.setButtonDrawable(null);
             rb.setMinWidth(0);
-            rb.setPadding(0, dp(7), 0, dp(7));
-            RadioGroup.LayoutParams clp = new RadioGroup.LayoutParams(0, dp(48), 1f);
+            rb.setPadding(0, dp(6), 0, dp(6));
+            RadioGroup.LayoutParams clp = new RadioGroup.LayoutParams(0, dp(40), 1f);
             clp.setMargins(dp(3), 0, dp(3), 0);
             colorGroup.addView(rb, clp);
             rb.setChecked(i == currentColor);
@@ -289,156 +387,230 @@ public class MainActivity extends Activity {
                     .edit().putInt(CaptureController.KEY_COLOR, id).apply();
             updateColorCards();
         });
-        panel.addView(colorGroup);
+        colorCard.addView(colorGroup);
+        LinearLayout.LayoutParams colorLp = colCardLp();
+        colorLp.weight = 1.15f;
+        rightCol.addView(colorCard, colorLp);
 
-        TextView colorHint = new TextView(this);
-        colorHint.setText(R.string.color_hint);
-        colorHint.setTextSize(12);
-        colorHint.setTextColor(0xFF9FB3C8);
-        colorHint.setPadding(0, dp(4), 0, 0);
-        colorHint.setLineSpacing(dp(2), 1f);
-        panel.addView(colorHint);
-        updateColorCards();
-
-        // 仅保留带壳合成图（仅“上下双屏 + 带壳合成”开启时可操作）
-        frameOnlySwitch = new Switch(this);
-        frameOnlySwitch.setText(R.string.frame_only_switch);
-        frameOnlySwitch.setTextSize(17);
-        frameOnlySwitch.setTextColor(0xFFE8EEF5);
-        frameOnlySwitch.setPadding(0, dp(8), 0, 0);
-        frameOnlySwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
-                .getBoolean(CaptureController.KEY_FRAME_ONLY, false));
-        frameOnlySwitch.setOnCheckedChangeListener((b, on) ->
-                getSharedPreferences(CaptureController.PREFS, 0)
-                        .edit().putBoolean(CaptureController.KEY_FRAME_ONLY, on).apply());
-        panel.addView(frameOnlySwitch);
-
-        TextView frameOnlyHint = new TextView(this);
-        frameOnlyHint.setText(R.string.frame_only_hint);
-        frameOnlyHint.setTextSize(13);
-        frameOnlyHint.setTextColor(0xFF9FB3C8);
-        frameOnlyHint.setPadding(0, dp(2), 0, 0);
-        frameOnlyHint.setLineSpacing(dp(2), 1f);
-        panel.addView(frameOnlyHint);
-
-        // 悬浮球
-        ballSwitch = new Switch(this);
-        ballSwitch.setText(R.string.ball_switch);
-        ballSwitch.setTextSize(17);
-        ballSwitch.setTextColor(0xFFE8EEF5);
-        ballSwitch.setPadding(0, dp(12), 0, 0);
+        // ---------- 卡片：偏好 ----------
+        LinearLayout prefCard = newCard();
+        ballSwitch = newSwitch(R.string.ball_switch);
         // 先按当前状态初始化再挂监听：避免 onResume 的 syncBallSwitch 程序化 setChecked
         // 触发 onBallToggle，导致冷启动（桌面快捷方式/深链截图）时误弹“悬浮球已开启”Toast 被截入。
         boolean ballEnabledInit = getSharedPreferences(CaptureController.PREFS, 0)
                 .getBoolean(CaptureController.KEY_BALL, false);
         ballSwitch.setChecked(ballEnabledInit && Settings.canDrawOverlays(this));
         ballSwitch.setOnCheckedChangeListener(this::onBallToggle);
-        panel.addView(ballSwitch);
+        prefCard.addView(ballSwitch);
 
-        TextView overlayHint = new TextView(this);
-        overlayHint.setText(R.string.overlay_hint);
-        overlayHint.setTextSize(13);
-        overlayHint.setTextColor(0xFF9FB3C8);
-        overlayHint.setPadding(0, dp(2), 0, 0);
-        panel.addView(overlayHint);
+        prefCard.addView(divider());
 
-        // 提示音
-        soundSwitch = new Switch(this);
-        soundSwitch.setText(R.string.sound_switch);
-        soundSwitch.setTextSize(17);
-        soundSwitch.setTextColor(0xFFE8EEF5);
-        soundSwitch.setPadding(0, dp(12), 0, 0);
+        soundSwitch = newSwitch(R.string.sound_switch);
         soundSwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
                 .getBoolean(CaptureController.KEY_SOUND, true));
-        soundSwitch.setOnCheckedChangeListener((b, on) ->
-                getSharedPreferences(CaptureController.PREFS, 0)
-                        .edit().putBoolean(CaptureController.KEY_SOUND, on).apply());
-        panel.addView(soundSwitch);
+        soundSwitch.setOnCheckedChangeListener((b, on) -> {
+            getSharedPreferences(CaptureController.PREFS, 0)
+                    .edit().putBoolean(CaptureController.KEY_SOUND, on).apply();
+            tintSwitch(soundSwitch, on);
+        });
+        prefCard.addView(soundSwitch);
+        rightCol.addView(prefCard, colCardLp());
 
-        // 磁贴引导
-        TextView tileLabel = sectionLabel(R.string.tile_section);
-        panel.addView(tileLabel);
-        TextView tileHint = new TextView(this);
-        tileHint.setText(R.string.tile_hint);
-        tileHint.setTextSize(14);
-        tileHint.setTextColor(0xFFC9D6E2);
-        tileHint.setLineSpacing(dp(3), 1f);
-        panel.addView(tileHint);
+        // ---------- 底部通栏：更新 + 说明 并排 ----------
+        LinearLayout strip = new LinearLayout(this);
+        strip.setOrientation(LinearLayout.HORIZONTAL);
+        strip.setPadding(pad, dp(2), pad, dp(2));
 
-        // 保存位置
-        TextView dirHint = new TextView(this);
-        dirHint.setText(R.string.save_dir_hint);
-        dirHint.setTextSize(13);
-        dirHint.setTextColor(0xFF8FA6BC);
-        dirHint.setPadding(0, dp(14), 0, 0);
-        panel.addView(dirHint);
-
-        // ---------- 应用内更新 ----------
-        TextView updateLabel = sectionLabel(R.string.update_section);
-        panel.addView(updateLabel);
+        // 更新卡：第一行版本号 + 检查按钮，第二行自动更新开关
+        LinearLayout updCard = newCard();
+        LinearLayout updRow = new LinearLayout(this);
+        updRow.setOrientation(LinearLayout.HORIZONTAL);
+        updRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView versionView = new TextView(this);
         versionView.setTextSize(13);
-        versionView.setTextColor(0xFF9FB3C8);
+        versionView.setTextColor(TEXT_SUB);
         versionView.setText(getString(R.string.update_version_label,
-                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE));
-        panel.addView(versionView);
+                BuildConfig.VERSION_NAME));
+        updRow.addView(versionView, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        autoUpdateSwitch = new Switch(this);
-        autoUpdateSwitch.setText(R.string.update_auto_switch);
-        autoUpdateSwitch.setTextSize(17);
-        autoUpdateSwitch.setTextColor(0xFFE8EEF5);
-        autoUpdateSwitch.setPadding(0, dp(8), 0, 0);
+        checkUpdateBtn = new Button(this);
+        checkUpdateBtn.setText(R.string.update_check_button);
+        checkUpdateBtn.setTextColor(ACCENT);
+        checkUpdateBtn.setBackground(cardStrokeBg(ACCENT));
+        checkUpdateBtn.setAllCaps(false);
+        checkUpdateBtn.setElevation(0);
+        checkUpdateBtn.setStateListAnimator(null);
+        checkUpdateBtn.setMinWidth(0);
+        checkUpdateBtn.setPadding(dp(16), 0, dp(16), 0);
+        checkUpdateBtn.setOnClickListener(v -> checkForUpdate(true));
+        updRow.addView(checkUpdateBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)));
+        updCard.addView(updRow);
+
+        autoUpdateSwitch = newSwitch(R.string.update_auto_switch);
         autoUpdateSwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
                 .getBoolean(CaptureController.KEY_AUTO_UPDATE, true));
         autoUpdateSwitch.setOnCheckedChangeListener((b, on) ->
                 getSharedPreferences(CaptureController.PREFS, 0)
                         .edit().putBoolean(CaptureController.KEY_AUTO_UPDATE, on).apply());
-        panel.addView(autoUpdateSwitch);
+        updCard.addView(autoUpdateSwitch);
 
-        checkUpdateBtn = new Button(this);
-        checkUpdateBtn.setText(R.string.update_check_button);
-        checkUpdateBtn.setOnClickListener(v -> checkForUpdate(true));
-        panel.addView(checkUpdateBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
+        // 说明卡：磁贴引导 + 保存位置（左，与右侧更新卡等高、文字垂直居中）
+        LinearLayout infoCard = newCard();
+        infoCard.setGravity(Gravity.CENTER_VERTICAL);
+        infoCard.addView(hintText(R.string.tile_hint));
+        infoCard.addView(hintText(R.string.save_dir_hint));
+        strip.addView(infoCard, new LinearLayout.LayoutParams(
+                0, dp(86), 1f));
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(panel);
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        root.addView(scroll, scrollLp);
+        // 更新卡（右）：版本号 + 检查更新按钮 + 自动更新开关
+        LinearLayout.LayoutParams updLp = new LinearLayout.LayoutParams(
+                0, dp(86), 1f);
+        updLp.leftMargin = dp(10);
+        strip.addView(updCard, updLp);
+
+        body.addView(leftCol);
+        body.addView(rightCol);
+        root.addView(strip, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
 
         // ---------- 底部固定：立即截图 ----------
         Button captureBtn = new Button(this);
         captureBtn.setText(R.string.capture_now);
         captureBtn.setTextSize(19);
+        captureBtn.setTypeface(Typeface.DEFAULT_BOLD);
         captureBtn.setTextColor(Color.WHITE);
-        GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setCornerRadius(dp(12));
-        btnBg.setColor(0xFF1F8A7A);
+        GradientDrawable btnBg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{ACCENT_LIGHT, ACCENT_DARK});
+        btnBg.setCornerRadius(dp(16));
         captureBtn.setBackground(btnBg);
         captureBtn.setOnClickListener(v -> doCapture());
 
         LinearLayout bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setPadding(pad, dp(10), pad, dp(14));
-        bottomBar.setBackgroundColor(0xFF132234);
+        bottomBar.setPadding(pad, dp(6), pad, dp(12));
+        bottomBar.setBackgroundColor(BG_ROOT);
         bottomBar.addView(captureBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(54)));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
         root.addView(bottomBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        // 初始染色
+        tintSwitch(frameSwitch, frameSwitch.isChecked());
+        tintSwitch(frameOnlySwitch, frameOnlySwitch.isChecked());
+        tintSwitch(ballSwitch, ballSwitch.isChecked());
+        tintSwitch(soundSwitch, soundSwitch.isChecked());
+        tintSwitch(autoUpdateSwitch, autoUpdateSwitch.isChecked());
+        updateModeCards();
+        updateColorCards();
+
         setContentView(root);
     }
 
-    private TextView sectionLabel(int textRes) {
+    // ---------- 界面辅助 ----------
+
+    /** 白色圆角卡片容器。 */
+    private LinearLayout newCard() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(CARD_BG);
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), CARD_STROKE);
+        c.setBackground(bg);
+        c.setPadding(dp(14), dp(6), dp(14), dp(6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(6);
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    /** 双栏内卡片：weight=1 平分栏高，保证左右两卡上下对齐、等高。 */
+    private LinearLayout.LayoutParams colCardLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        lp.bottomMargin = dp(6);
+        return lp;
+    }
+
+    /** 统一开关：固定 38dp 行高、垂直居中、零内边距，避免主题默认高度把卡片撑高。 */
+    private Switch newSwitch(int textRes) {
+        Switch sw = new Switch(this);
+        sw.setText(textRes);
+        sw.setTextSize(14);
+        sw.setTextColor(TEXT_BODY);
+        sw.setPadding(0, 0, 0, 0);
+        sw.setMinimumHeight(0);
+        sw.setMinHeight(0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
+        sw.setLayoutParams(lp);
+        return sw;
+    }
+
+    /** 卡片内区块小标题。 */
+    private TextView cardLabel(int textRes) {
         TextView tv = new TextView(this);
         tv.setText(textRes);
-        tv.setTextSize(16);
-        tv.setTextColor(0xFF6BE4CA);
-        tv.setPadding(0, dp(12), 0, dp(6));
+        tv.setTextSize(13);
+        tv.setTextColor(TEXT_HINT);
+        tv.setPadding(dp(2), 0, dp(2), dp(4));
         return tv;
+    }
+
+    /** 浅灰说明文字。 */
+    private TextView hintText(int textRes) {
+        TextView tv = new TextView(this);
+        tv.setText(textRes);
+        tv.setTextSize(12);
+        tv.setTextColor(TEXT_SUB);
+        tv.setLineSpacing(dp(1), 1f);
+        tv.setPadding(dp(2), dp(3), dp(2), 0);
+        return tv;
+    }
+
+    /** 行内细分隔线。 */
+    private View divider() {
+        View v = new View(this);
+        v.setBackgroundColor(ROW_DIVIDER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
+        lp.topMargin = dp(3);
+        lp.bottomMargin = dp(3);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    /** 描边圆角按钮背景。 */
+    private GradientDrawable cardStrokeBg(int strokeColor) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(CARD_BG);
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), CARD_STROKE);
+        return bg;
+    }
+
+    /** 开关着色：开启青绿、关闭灰轨、白色滑块。 */
+    private void tintSwitch(Switch sw, boolean on) {
+        if (sw == null) return;
+        sw.setPadding(0, 0, 0, 0);
+        sw.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
+        sw.setTrackTintList(ColorStateList.valueOf(on ? ACCENT : 0xFFC9D1DB));
+    }
+
+    /** 加载像素字体（拉丁标题）；缺失时回退粗体默认字体。 */
+    private Typeface loadPixelTypeface() {
+        try {
+            Typeface f = ResourcesCompat.getFont(this, R.font.pixelify_sans);
+            if (f != null) return f;
+        } catch (Exception ignored) {
+        }
+        return Typeface.DEFAULT_BOLD;
     }
 
     private int dp(int v) {
@@ -458,19 +630,33 @@ public class MainActivity extends Activity {
         boolean granted = running && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
         if (!running) {
             statusView.setText(R.string.status_off);
-            statusView.setTextColor(0xFFFF8A80);
+            statusView.setTextColor(STATE_OFF);
+            statusView.setBackground(badgeBg(STATE_OFF));
             shizukuBtn.setText(R.string.shizuku_start);
             shizukuBtn.setVisibility(View.VISIBLE);
         } else if (!granted) {
             statusView.setText(R.string.status_no_perm);
-            statusView.setTextColor(0xFFFFD166);
+            statusView.setTextColor(STATE_NO_PERM);
+            statusView.setBackground(badgeBg(STATE_NO_PERM));
             shizukuBtn.setText(R.string.shizuku_grant);
             shizukuBtn.setVisibility(View.VISIBLE);
         } else {
             statusView.setText(R.string.status_ready);
-            statusView.setTextColor(0xFF7EE0A8);
+            statusView.setTextColor(ACCENT);
+            statusView.setBackground(badgeBg(ACCENT));
             shizukuBtn.setVisibility(View.GONE);
+            // 授权就绪即后台预热截图服务，避免首次按下截图时才冷启动进程
+            CaptureController.warmUp(this);
         }
+    }
+
+    /** 状态胶囊背景：浅色底 + 同色系细描边。 */
+    private GradientDrawable badgeBg(int color) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(BADGE_BG);
+        bg.setCornerRadius(dp(20));
+        bg.setStroke(dp(1), color);
+        return bg;
     }
 
     private void onShizukuButton() {
@@ -495,6 +681,7 @@ public class MainActivity extends Activity {
                 .getBoolean(CaptureController.KEY_BALL, false);
         if (ballSwitch != null) {
             ballSwitch.setChecked(enabled && overlay);
+            tintSwitch(ballSwitch, ballSwitch.isChecked());
         }
     }
 
@@ -503,6 +690,7 @@ public class MainActivity extends Activity {
         if (frameSwitch != null) {
             frameSwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
                     .getBoolean(CaptureController.KEY_FRAME, true));
+            tintSwitch(frameSwitch, frameSwitch.isChecked());
         }
     }
 
@@ -522,8 +710,29 @@ public class MainActivity extends Activity {
         frameOnlySwitch.setAlpha(available ? 1f : 0.45f);
         frameOnlySwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
                 .getBoolean(CaptureController.KEY_FRAME_ONLY, false));
+        tintSwitch(frameOnlySwitch, frameOnlySwitch.isChecked());
         // 颜色选择器的可用条件与“仅保留带壳图”完全一致，一并联动
         syncColorGroup();
+    }
+
+    /** 刷新截图模式卡片的描边 / 文字 / 图标着色（选中态与禁用态）。 */
+    private void updateModeCards() {
+        if (modeRow == null) return;
+        int checked = CaptureController.getMode(this);
+        for (int i = 0; i < modeRow.getChildCount(); i++) {
+            RadioButton rb = (RadioButton) modeRow.getChildAt(i);
+            boolean selected = (i == checked);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(CARD_BG);
+            bg.setCornerRadius(dp(14));
+            bg.setStroke(dp(selected ? 2 : 1), selected ? ACCENT : UNCHECK_STROKE);
+            rb.setBackground(bg);
+            rb.setTextColor(selected ? ACCENT : TEXT_SUB);
+            android.graphics.drawable.Drawable icon = rb.getCompoundDrawables()[0];
+            if (icon != null) {
+                icon.setColorFilter(selected ? ACCENT : TEXT_SUB, android.graphics.PorterDuff.Mode.SRC_IN);
+            }
+        }
     }
 
     /** 刷新外壳颜色卡片的底色 / 描边 / 文字色（选中态与禁用态）。 */
@@ -537,12 +746,17 @@ public class MainActivity extends Activity {
             RadioButton rb = (RadioButton) colorGroup.getChildAt(i);
             boolean selected = (i == checked);
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(10));
-            bg.setColor(COLOR_CARD_BG[i]);
-            if (selected) {
-                bg.setStroke(dp(2), 0xFF6BE4CA);
+            bg.setCornerRadius(dp(12));
+            if (COLOR_CARD_GRADIENT[i] != null) {
+                bg.setOrientation(GradientDrawable.Orientation.TL_BR);
+                bg.setColors(COLOR_CARD_GRADIENT[i]);
             } else {
-                bg.setStroke(dp(1), 0x66FFFFFF);
+                bg.setColor(COLOR_CARD_BG[i]);
+            }
+            if (selected) {
+                bg.setStroke(dp(2), ACCENT);
+            } else {
+                bg.setStroke(dp(1), UNCHECK_STROKE);
             }
             rb.setBackground(bg);
             rb.setTextColor(COLOR_CARD_TEXT[i]);
@@ -568,17 +782,12 @@ public class MainActivity extends Activity {
         updateColorCards();
     }
 
-    /** 让模式单选框与 prefs 中的真实模式保持一致（悬浮球菜单等外部途径可能改过模式）。 */
+    /** 让模式卡片与 prefs 中的真实模式保持一致（悬浮球菜单等外部途径可能改过模式）。 */
     private void syncModeGroup() {
-        if (modeGroup == null) {
+        if (modeRow == null) {
             return;
         }
-        int mode = CaptureController.getMode(this);
-        if (mode == CaptureController.MODE_BOTH
-                || mode == CaptureController.MODE_MAIN
-                || mode == CaptureController.MODE_SUB) {
-            modeGroup.check(mode);
-        }
+        updateModeCards();
     }
 
     /**
@@ -606,6 +815,7 @@ public class MainActivity extends Activity {
     }
 
     private void onBallToggle(CompoundButton button, boolean on) {
+        tintSwitch(ballSwitch, on);
         if (on) {
             if (!Settings.canDrawOverlays(this)) {
                 // 先去授予悬浮窗权限，回来后 onResume 再同步
@@ -644,6 +854,7 @@ public class MainActivity extends Activity {
             Shizuku.requestPermission(REQ_SHIZUKU);
             return;
         }
+        CaptureController.playShutter(this);
         moveTaskToBack(true);
         // 悬浮球是全局 overlay，不会随 Activity 退后台而消失，截图前先隐藏，避免被截入主屏
         FloatingBallService.setBallHidden(true);
@@ -660,7 +871,7 @@ public class MainActivity extends Activity {
                         FloatingBallService.setBallHidden(false);
                         Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                     }
-                }), 550);
+                }), 300);
     }
 
     // ==================== 应用内更新 ====================
@@ -717,8 +928,10 @@ public class MainActivity extends Activity {
     }
 
     private void startDownload(UpdateInfo info) {
+        downloadInBackground = false;
+        cancelUpdateNotification();
         showDownloadDialog();
-        ApkDownloader.download(this, info, new ApkDownloader.Callback() {
+        downloadTask = ApkDownloader.download(this, info, new ApkDownloader.Callback() {
             @Override
             public void onProgress(long downloaded, long total) {
                 if (downloadProgress != null) {
@@ -729,20 +942,106 @@ public class MainActivity extends Activity {
                     int kbT = (int) (total / 1024);
                     downloadText.setText(getString(R.string.update_download_progress, kbD, kbT));
                 }
+                if (downloadInBackground) notifyUpdateProgress(downloaded, total);
             }
 
             @Override
             public void onSuccess(File apk) {
+                downloadTask = null;
                 dismissDownloadDialog();
+                if (downloadInBackground) notifyUpdateDone();
+                downloadInBackground = false;
                 installUpdate(apk);
             }
 
             @Override
             public void onError(String message) {
+                downloadTask = null;
+                downloadInBackground = false;
+                cancelUpdateNotification();
                 dismissDownloadDialog();
                 Toast.makeText(MainActivity.this, R.string.update_download_failed, Toast.LENGTH_LONG).show();
             }
+
+            @Override
+            public void onCanceled() {
+                downloadTask = null;
+                downloadInBackground = false;
+                cancelUpdateNotification();
+                dismissDownloadDialog();
+            }
         });
+    }
+
+    /** 取消更新：中止下载并清理临时文件，弹窗关闭，不进入安装。 */
+    private void cancelDownload() {
+        downloadInBackground = false;
+        if (downloadTask != null) {
+            downloadTask.cancel();
+            downloadTask = null;
+        }
+        cancelUpdateNotification();
+        dismissDownloadDialog();
+    }
+
+    /** 转入后台：关闭弹窗，下载继续，由通知反馈进度与结果。 */
+    private void keepDownloadingInBackground() {
+        downloadInBackground = true;
+        dismissDownloadDialog();
+    }
+
+    /** 确保更新下载通知渠道存在（Android O+）。 */
+    private void ensureUpdateChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationChannel ch = new NotificationChannel(UPDATE_CHANNEL,
+                    getString(R.string.update_notif_channel), NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription(getString(R.string.update_notif_channel_desc));
+            nm.createNotificationChannel(ch);
+        }
+    }
+
+    private PendingIntent openMainActivityPendingIntent() {
+        Intent open = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** 后台下载进度通知（常驻、可点回主界面）。 */
+    private void notifyUpdateProgress(long downloaded, long total) {
+        ensureUpdateChannel();
+        long totalSafe = total > 0 ? total : 100;
+        int kbD = (int) (downloaded / 1024);
+        int kbT = (int) (totalSafe / 1024);
+        Notification n = new Notification.Builder(this, UPDATE_CHANNEL)
+                .setSmallIcon(R.drawable.ic_tile)
+                .setContentTitle(getString(R.string.update_downloading))
+                .setContentText(getString(R.string.update_download_progress, kbD, kbT))
+                .setProgress((int) totalSafe, (int) Math.min(downloaded, totalSafe), false)
+                .setOngoing(true)
+                .setContentIntent(openMainActivityPendingIntent())
+                .build();
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        nm.notify(UPDATE_NOTIF_ID, n);
+    }
+
+    /** 下载完成通知（随后进入安装）。 */
+    private void notifyUpdateDone() {
+        ensureUpdateChannel();
+        Notification n = new Notification.Builder(this, UPDATE_CHANNEL)
+                .setSmallIcon(R.drawable.ic_tile)
+                .setContentTitle(getString(R.string.update_notif_done))
+                .setAutoCancel(true)
+                .setContentIntent(openMainActivityPendingIntent())
+                .build();
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        nm.notify(UPDATE_NOTIF_ID, n);
+    }
+
+    private void cancelUpdateNotification() {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) nm.cancel(UPDATE_NOTIF_ID);
     }
 
     private void installUpdate(File apk) {
@@ -779,6 +1078,8 @@ public class MainActivity extends Activity {
         downloadDialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.update_downloading)
                 .setView(box)
+                .setNegativeButton(R.string.update_cancel, (d, w) -> cancelDownload())
+                .setPositiveButton(R.string.update_background, (d, w) -> keepDownloadingInBackground())
                 .setCancelable(false)
                 .show();
     }

@@ -22,15 +22,12 @@
     </string-array>
 
     <string name="frame_switch">Shell frame composite (extra *_frame.png)</string>
-    <string name="frame_hint">Both-screens only: adds a shell-framed _frame.png; raw _main/_sub are kept.</string>
-    <string name="saved_both_frame">Both screens + shell frame saved: 3 files in Pictures/RPDLShot</string>
-    <string name="frame_failed">Shell frame failed; the original screenshots were saved.</string>
+    <string name="frame_hint">Both-screens only: adds _frame.png; originals kept.</string>
     <string name="frame_only_switch">Keep only the shell frame (skip raw _main/_sub)</string>
-    <string name="frame_only_hint">Only with Both-screens + shell on: saves just _frame.png; raw screens are not written. On failure, originals are saved as fallback.</string>
-    <string name="saved_frame_only">Saved the shell frame only (raw screens skipped): 1 file in Pictures/RPDLShot</string>
+    <string name="frame_only_hint">Both-screens + shell on only; originals restored on failure.</string>
 
     <string name="color_label">Shell color</string>
-    <string name="color_hint">Only with Both-screens + shell on. Color affects the _frame.png only; raw _main/_sub are unchanged.</string>
+    <string name="color_hint">Both-screens + shell on only; affects _frame.png only.</string>
     <string-array name="colors">
         <item>Gray</item>
         <item>Black</item>
@@ -40,7 +37,7 @@
     </string-array>
 
     <string name="ball_switch">Floating ball (capture in game)</string>
-    <string name="overlay_hint">First enable needs “Display over other apps”. Then drag the ball, tap to capture, long-press for modes.</string>
+    <string name="overlay_hint">Needs overlay permission; drag, tap to capture, long-press for modes.</string>
     <string name="overlay_manual">Please enable the overlay permission in system settings.</string>
     <string name="overlay_need">“Display over other apps” permission is required. Enable it in system settings and retry.</string>
     <string name="ball_on_tip">Ball on: tap to capture, long-press for modes.</string>
@@ -50,20 +47,19 @@
     <string name="ball_notif_text">Tap to capture · long-press for modes</string>
 
     <string name="sound_switch">Success sound</string>
-    <string name="capture_now">Capture now (both)</string>
+    <string name="capture_now">Capture now</string>
 
     <string name="tile_section">Quick settings tile</string>
-    <string name="tile_hint">Swipe down → Edit (pencil) → drag “Dual Shot” into the quick settings bar. Tap it in game without leaving.</string>
+    <string name="tile_hint">Swipe down → Edit, drag “Dual Shot” into the quick settings bar.</string>
 
-    <string name="save_dir_hint">PNGs are saved to Pictures/RPDLShot, with _main / _sub / _frame suffixes. A set shares one timestamp.</string>
+    <string name="save_dir_hint">Saved to Pictures/RPDLShot, named _main / _sub / _frame.</string>
 
-    <string name="saved">Saved %1$d file(s) to Pictures/RPDLShot</string>
-    <string name="saved_both">Both screens captured: 2 files saved to Pictures/RPDLShot</string>
-    <string name="partial_main">Main screen saved; sub screen failed (make sure the bottom screen is on and retry)</string>
-    <string name="partial_sub">Sub screen saved; main screen failed (make sure the top screen is on and retry)</string>
+    <string name="capture_success">Captured</string>
+    <string name="partial_main">Main screen failed</string>
+    <string name="partial_sub">Sub screen failed</string>
     <string name="permission">Allow RPDLShot in Shizuku</string>
     <string name="start">Start Shizuku and try again</string>
-    <string name="error">Capture failed. Make sure both screens are on, Shizuku works and storage is free.</string>
+    <string name="error">Capture failed. Please retry.</string>
     <string name="busy">Capturing, please wait</string>
     <string name="need_authorize">Open “RPDLShot” once to finish Shizuku authorization.</string>
 
@@ -80,11 +76,16 @@
     <string name="update_section">Update</string>
     <string name="update_auto_switch">Check for updates automatically</string>
     <string name="update_check_button">Check for updates</string>
-    <string name="update_version_label">Current version: %1$s (%2$d)</string>
+    <string name="update_version_label">Current version: %1$s</string>
     <string name="update_latest">You are on the latest version.</string>
     <string name="update_new_title">New version available: %1$s</string>
     <string name="update_now">Update now</string>
     <string name="update_later">Later</string>
+    <string name="update_cancel">Cancel</string>
+    <string name="update_background">Background</string>
+    <string name="update_notif_channel">Update download</string>
+    <string name="update_notif_channel_desc">Progress and completion of the background update download</string>
+    <string name="update_notif_done">Update downloaded, installing…</string>
     <string name="update_downloading">Downloading update…</string>
     <string name="update_download_progress">%1$d / %2$d KB</string>
     <string name="update_download_failed">Update download failed. Please retry.</string>

@@ -69,6 +69,8 @@ public class FloatingBallService extends Service {
         instance = this;
         prefs = getSharedPreferences(CaptureController.PREFS, 0);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        // 后台预热截图服务，让悬浮球首次点击也能直接走热连接
+        CaptureController.warmUp(this);
         startForegroundCompat();
         addBall();
     }
@@ -272,6 +274,7 @@ public class FloatingBallService extends Service {
             openMain();
             return;
         }
+        CaptureController.playShutter(this);
         capturing = true;
         removeMenu();
         // 先隐藏悬浮球，等画面合成刷新后再截，避免把球截进图里
@@ -295,7 +298,7 @@ public class FloatingBallService extends Service {
                         CaptureController.notifyResult(FloatingBallService.this,
                                 getString(R.string.app_name), message);
                     }
-                }), 420);
+                }), 200);
     }
 
     private void openMain() {

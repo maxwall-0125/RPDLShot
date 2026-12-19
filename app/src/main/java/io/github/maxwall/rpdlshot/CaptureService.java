@@ -4,10 +4,10 @@ import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -104,6 +104,49 @@ public final class CaptureService extends ICapture.Stub {
             return -1;
         } finally {
             if (p != null) p.destroy();
+        }
+    }
+
+    /**
+     * 经 shell 身份收起通知栏 / 快捷设置面板。磁贴点击后系统默认不自动收起 QS，
+     * 需主动调 {@code cmd statusbar collapse}，否则面板会被截进画面。fire-and-forget，不阻塞截图主流程。
+     */
+    @Override
+    public void collapsePanel() {
+        Process p = null;
+        try {
+            p = new ProcessBuilder("cmd", "statusbar", "collapse").start();
+            final Process proc = p;
+            Thread drain = new Thread(() -> {
+                try (InputStream in = proc.getInputStream();
+                     InputStream err = proc.getErrorStream()) {
+                    byte[] b = new byte[512];
+                    while (in.read(b) != -1) { /* 排空 */ }
+                    while (err.read(b) != -1) { /* 排空 */ }
+                } catch (IOException ignored) {
+                }
+            });
+            drain.setDaemon(true);
+            drain.start();
+            boolean finished = p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+            if (!finished) p.destroy();
+        } catch (Exception e) {
+            Log.e(TAG, "collapsePanel failed", e);
+        } finally {
+            if (p != null) p.destroy();
+        }
+    }
+
+    /**
+     * 预热：提前解析两块物理屏的 display id 并填入 idCache。失败静默忽略，首次截图时仍会按兜底流程重解析。
+     */
+    @Override
+    public void prepare() {
+        try {
+            resolveDisplayId(ROLE_MAIN);
+            resolveDisplayId(ROLE_SUB);
+        } catch (IOException e) {
+            Log.w(TAG, "prepare resolve display id failed", e);
         }
     }
 
@@ -242,66 +285,52 @@ public final class CaptureService extends ICapture.Stub {
         }
         try {
             final String id = resolveDisplayId(role);
-            ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
-            new Thread(() -> {
-                Process p = null;
-                try (OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
-                    p = new ProcessBuilder("/system/bin/screencap", "-p", "-d", id).start();
-                    final Process proc = p;
+            // 本机型 screencap 按“文件名扩展名”决定格式：.png 编码 PNG，其余扩展名输出原始 RGBA 帧；
+            // 经 stdout 管道时会被当成 PNG。这里直接写 .raw 临时文件锁定 raw 格式，再以文件 PFD 返回，
+            // 既省去 screencap 端 PNG 编码、App 端 PNG 解码的往返，也避免大帧跨进程管道截断。
+            final File tmp = new File("/data/local/tmp", "rpdl_shot_" + role + ".raw");
+            if (tmp.exists()) tmp.delete();
+            Process p = new ProcessBuilder(
+                    "/system/bin/screencap", "-d", id, tmp.getAbsolutePath()).start();
 
-                    // 单独排空 stderr 并留存少量内容，避免管道写满阻塞，同时便于失败时排障
-                    final StringBuilder errBuf = new StringBuilder();
-                    Thread drain = new Thread(() -> {
-                        try (InputStream err = proc.getErrorStream()) {
-                            byte[] b = new byte[1024];
-                            int n;
-                            while ((n = err.read(b)) != -1) {
-                                if (errBuf.length() < 4000) {
-                                    errBuf.append(new String(b, 0, n));
-                                }
-                            }
-                        } catch (IOException ignored) {
-                        }
-                    });
-                    drain.setDaemon(true);
-                    drain.start();
-
-                    long total = 0;
-                    try (InputStream in = p.getInputStream()) {
-                        byte[] buf = new byte[32768];
-                        int n;
-                        while ((n = in.read(buf)) != -1) {
-                            out.write(buf, 0, n);
-                            total += n;
+            final Process proc = p;
+            final StringBuilder errBuf = new StringBuilder();
+            Thread drain = new Thread(() -> {
+                try (InputStream err = proc.getErrorStream()) {
+                    byte[] b = new byte[1024];
+                    int n;
+                    while ((n = err.read(b)) != -1) {
+                        if (errBuf.length() < 4000) {
+                            errBuf.append(new String(b, 0, n));
                         }
                     }
-
-                    int code;
-                    try {
-                        code = p.waitFor();
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        code = -1;
-                    }
-                    try {
-                        drain.join(1000);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                    }
-
-                    if (total == 0 || code != 0) {
-                        Log.e(TAG, "screencap role=" + role + " id=" + id + " exit=" + code
-                                + " bytes=" + total + " err=" + errBuf);
-                    } else {
-                        Log.i(TAG, "screencap role=" + role + " id=" + id + " bytes=" + total);
-                    }
-                } catch (Exception e) {
-                    Log.e(TAG, "capture failed role=" + role + " id=" + id, e);
-                } finally {
-                    if (p != null) p.destroy();
+                } catch (IOException ignored) {
                 }
-            }, "screencap-" + role).start();
-            return pipe[0];
+            });
+            drain.setDaemon(true);
+            drain.start();
+
+            boolean finished;
+            try {
+                finished = p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                finished = false;
+            }
+            int code = finished ? p.exitValue() : -1;
+            try {
+                drain.join(1000);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+            long len = tmp.exists() ? tmp.length() : 0;
+            if (len < 16 || code != 0) {
+                Log.e(TAG, "screencap role=" + role + " id=" + id + " exit=" + code
+                        + " bytes=" + len + " err=" + errBuf);
+                throw new IOException("screencap failed code=" + code + " len=" + len);
+            }
+            Log.i(TAG, "screencap role=" + role + " id=" + id + " bytes=" + len);
+            return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

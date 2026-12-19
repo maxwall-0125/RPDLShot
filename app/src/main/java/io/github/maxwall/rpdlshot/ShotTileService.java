@@ -20,6 +20,13 @@ public class ShotTileService extends TileService {
     private boolean working;
 
     @Override
+    public void onStartListening() {
+        super.onStartListening();
+        // 面板展开可见磁贴时后台预热，点磁贴时尽量走热连接
+        CaptureController.warmUp(this);
+    }
+
+    @Override
     public void onClick() {
         super.onClick();
         if (working) return;
@@ -41,13 +48,15 @@ public class ShotTileService extends TileService {
             return;
         }
 
+        CaptureController.playShutter(this);
         working = true;
         setTileState(Tile.STATE_ACTIVE);
         // 悬浮球是全局 overlay，截图前隐藏，避免被截入主屏
         FloatingBallService.setBallHidden(true);
 
-        // 等 QS 面板收起、画面恢复后再截
+        // capture 内部会先经 shell 收起 QS 面板再留收起间隔；外层只留一小段缓冲让磁贴状态落定。
         handler.postDelayed(() -> CaptureController.capture(getApplicationContext(),
+                CaptureController.getMode(this), true,
                 new CaptureController.Callback() {
                     @Override
                     public void onDone(int savedCount, String message) {
@@ -68,7 +77,7 @@ public class ShotTileService extends TileService {
                         CaptureController.notifyResult(ShotTileService.this,
                                 getString(R.string.app_name), message);
                     }
-                }), 450);
+                }), 150);
     }
 
     private void setTileState(int state) {

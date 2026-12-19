@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- 浅色卡片风：状态栏 / 导航栏跟随浅背景，图标用深色 -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#F1F3F7</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#F1F3F7</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+</resources>

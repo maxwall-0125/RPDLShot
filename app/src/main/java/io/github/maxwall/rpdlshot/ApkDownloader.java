@@ -35,14 +35,35 @@ public final class ApkDownloader {
         void onSuccess(File apk);
 
         void onError(String message);
+
+        /** 用户主动取消下载（已清理临时文件，不安装）。 */
+        default void onCanceled() {
+        }
+    }
+
+    /** 可取消的下载任务句柄；cancel() 由主线程调用，工作线程轮询标志位退出。 */
+    public static final class Task {
+        private volatile boolean cancelled = false;
+
+        public void cancel() {
+            cancelled = true;
+        }
+
+        boolean isCancelled() {
+            return cancelled;
+        }
+    }
+
+    private static final class CanceledException extends Exception {
     }
 
     private ApkDownloader() {
     }
 
-    /** 下载到 cache 私有目录。info 提供下载地址、期望大小、可选 MD5。 */
-    public static void download(Context ctx, UpdateInfo info, Callback cb) {
+    /** 下载到 cache 私有目录。info 提供下载地址、期望大小、可选 MD5。返回可取消句柄。 */
+    public static Task download(Context ctx, UpdateInfo info, Callback cb) {
         final Context app = ctx.getApplicationContext();
+        final Task task = new Task();
         WORKER.execute(() -> {
             File apk = null;
             try {
@@ -72,6 +93,7 @@ public final class ApkDownloader {
                         long downloaded = 0;
                         int n;
                         while ((n = in.read(buf)) != -1) {
+                            if (task.isCancelled()) throw new CanceledException();
                             out.write(buf, 0, n);
                             downloaded += n;
                             final long d = downloaded;
@@ -98,12 +120,16 @@ public final class ApkDownloader {
 
                 final File result = apk;
                 MAIN.post(() -> safe(cb, () -> cb.onSuccess(result)));
+            } catch (CanceledException e) {
+                if (apk != null && apk.exists()) apk.delete();
+                MAIN.post(() -> safe(cb, cb::onCanceled));
             } catch (Exception e) {
                 Log.w(TAG, "apk download failed", e);
                 if (apk != null && apk.exists()) apk.delete();
                 MAIN.post(() -> safe(cb, () -> cb.onError(app.getString(R.string.update_download_failed))));
             }
         });
+        return task;
     }
 
     private static void safe(Callback cb, Runnable r) {

@@ -1,55 +1,56 @@
 # RPDLShot — Retroid Pocket Duo Lite 双屏一键截图
 
-**最新版本 v1.5.10（versionCode 17）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
+**最新版本 v1.6.0（versionCode 18）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
 
 为 Retroid Pocket Duo Lite（Android 15，主屏 1920×1080 / 副屏 1280×960）制作的双屏截图工具。
 基于 [DDS-Shot](https://github.com/bestoko/DDS-Shot) 的 Shizuku + `screencap` 方案，参考
 [DualCap](https://github.com/Maditer/DualCap) 的悬浮交互，针对 RP Duo Lite 的双屏分辨率与
-SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设置磁贴、真机外壳带壳合成与 **5 种外壳配色（灰彩 / 黑色 / 紫色 / 紫透 / 蓝透）**。
+SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设置磁贴、真机外壳带壳合成与 **5 种外壳配色（灰彩 / 黑色 / 紫色 / 紫透 / 蓝透）**。v1.6.0 起主界面改为浅色卡片式布局，配合三枚模式图标与像素风标题字体。
 
 <p align="center">
-  <img src="docs/screenshots/frame-colors.png" alt="RPDLShot v1.5.8 五色外壳真机总览：灰彩 / 黑色 / 紫色 / 紫透 / 蓝透" width="760">
+  <img src="docs/screenshots/frame-colors.png" alt="RPDLShot v1.6.0 五色外壳真机总览：灰彩 / 黑色 / 紫色 / 紫透 / 蓝透" width="760">
 </p>
-<p align="center"><i>v1.5.8 起提供 灰彩 / 黑色 / 紫色 / 紫透 / 蓝透 五种外壳，主界面一键切换，外壳外统一白底</i></p>
+<p align="center"><i>五色外壳真机合成总览（同一组双屏画面）：灰彩 / 黑色 / 紫色 / 紫透 / 蓝透，主界面一键切换，外壳外统一白底</i></p>
 
 - 包名：`io.github.maxwall.rpdlshot`
 - minSdk 30 / targetSdk 34 / compileSdk 36
-- 截图保存：`Pictures/RPDLShot/RPDL_<时间戳>_main.png` 与 `_sub.png`（同一组共用时间戳），带壳合成图为 `_frame.png`
+- 截图保存：`Pictures/RPDLShot/R_<yyMMdd_HHmmss>_main.png` 与 `_sub.png`（同一组共用时间戳），带壳合成图为 `_frame.png`
 
 ## 功能
 
 - 一次同时截上下两块屏，也可只截主屏 / 只截副屏（主界面单选，或悬浮球长按临时切换）。
-- **v1.5.8 五种外壳配色**：带壳合成图支持 灰彩 / 黑色 / 紫色 / 紫透 / 蓝透，主界面色块卡片一键切换、选择记忆；前三色共用同一张标定底图离线换色，坐标 / 按键 / 边缘完全一致，按键 / 摇杆采用部件级精确蒙版贴合键体，边缘干净无白边毛边，紫色另按官方渲染图还原按键配色（白十字键 / 白左摇杆帽 / 黄右摇杆帽，X·Y 白键、A 绿、B 红）；**紫透**为 AI 半透明紫水晶壳，烟熏紫透明质感、深色摇杆与紫键帽；**蓝透**为半透明冰青绿水晶壳（官方 Ice Blue），青绿透明质感、深色摇杆与青键帽；外壳外统一为白底。
+- **五种外壳配色**：带壳合成图支持 灰彩 / 黑色 / 紫色 / 紫透 / 蓝透，主界面色块卡片一键切换、选择记忆；五者共用同一张标定底图，坐标 / 按键 / 边缘完全一致，按键 / 摇杆采用部件级精确蒙版贴合键体，边缘干净无白边毛边。v1.6.0 对外壳做了一轮精修：黑色外壳压暗去灰、不再发灰；紫色外壳加深压暗、屏幕边框改回黑色、黑边对齐直角并加宽副屏下沿，十字键 / 左摇杆帽 / X·Y 白钮混入一层中性浅灰，彩色 A 绿 / B 红 / 黄右摇杆帽与凹槽浮雕保留；蓝透外壳屏幕黑边提纯、外缘过渡收紧。**紫透**为半透明紫水晶壳，烟熏紫透明质感、深色摇杆与紫键帽；**蓝透**为半透明冰青绿水晶壳（官方 Ice Blue），青绿透明质感、深色摇杆与青键帽；外壳外统一为白底。
 - 三种触发方式：
-  1. 主界面「立即截图（双屏）」按钮（自动退到后台，避免截到设置页）；
-  2. 可拖动悬浮球：单击按当前模式截图，长按弹出「截双屏 / 仅主屏 / 仅副屏 / 设置 / 关闭悬浮球」菜单，位置记忆；
-  3. 下拉快捷设置磁贴「双屏截图」（需在 QS 编辑页手动拖入）。
+  1. 主界面「立即截图」按钮（自动退到后台，避免截到设置页）；
+  2. 可拖动悬浮球：单击按当前模式截图，长按弹出「截双屏 / 仅截主屏 / 仅截副屏 / 打开设置 / 关闭悬浮球」菜单，位置记忆；
+  3. 下拉快捷设置磁贴「双屏截图」（需在 QS 编辑页手动拖入）；点按后会先自动收起通知栏 / QS 面板再截图，不会把面板截进图里。
 - 桌面长按图标快捷方式「立即截图」（`rpdl://capture`），应用已在前台时也能触发。
 - 无论哪种触发方式，截图瞬间都会自动隐藏悬浮球，不会把球截进画面（截完自动恢复）。
-- 成功提示音（可关）、后台截图结果通知。
-- **应用内自动更新（v1.5.9）**：启动后按开关静默检查 GitHub Releases 最新正式版，也可在主界面手动点「检查更新」；发现新版本弹窗提示，后台下载并校验大小 / MD5，优先经 Shizuku 静默覆盖安装，Shizuku 不可用时回退系统安装器由用户确认。自动检查可在主界面开关关闭。
+- 成功提示音（可关）：按下截图触发瞬间即响快门声，采用 SoundPool 低延迟播放，样本在启动预热阶段异步加载；后台截图结果通知。通知与 Toast 为短句：「截图成功」「主屏截图失败」「副屏截图失败」「截图失败，请重试」。
+- **截图提速（v1.6.0）**：启动时预热绑定常驻服务并提前解析缓存两块屏的 display id，把首次截图的 `dumpsys` 开销前移；两屏截图并行提交；原始帧免掉一次 PNG 编解码往返直接合成；磁贴路径收起面板后留极短间隔再截。
+- **应用内自动更新（v1.5.9）**：启动后按开关静默检查 GitHub Releases 最新正式版，也可在主界面手动点「检查更新」；发现新版本弹窗提示，后台下载并校验大小 / MD5，优先经 Shizuku 静默覆盖安装，Shizuku 不可用时回退系统安装器由用户确认。下载进度弹窗可「取消更新」或「后台下载」，后台下载通过通知展示进度与完成 / 失败提示。自动检查可在主界面开关关闭。
 
 ## 截图预览
 
 <p align="center">
-  <img src="docs/screenshots/frame-colors.png" alt="v1.5.8 五色外壳真机总览" width="760">
+  <img src="docs/screenshots/frame-colors.png" alt="五色外壳真机总览" width="760">
 </p>
-<p align="center"><i>v1.5.8 五色外壳真机合成总览（同一组双屏画面）：灰彩 / 黑色 / 紫色 / 紫透 / 蓝透</i></p>
+<p align="center"><i>五色外壳真机合成总览（同一组双屏画面）：灰彩 / 黑色 / 紫色 / 紫透 / 蓝透</i></p>
 
 <p align="center">
-  <img src="docs/screenshots/color-picker.png" alt="v1.5.8 主界面外壳颜色选择条" width="720">
+  <img src="docs/screenshots/color-picker.png" alt="主界面外壳颜色选择条" width="720">
 </p>
 <p align="center"><i>主界面「外壳颜色」卡片（灰彩 / 黑色 / 紫色 / 紫透 / 蓝透），选中带青色描边，选择自动记忆</i></p>
 
 <p align="center">
-  <img src="docs/screenshots/icon-pixel.png" alt="v1.5.3 像素风矢量桌面图标（Thor 启动器 3D 卡片）" width="720">
+  <img src="docs/screenshots/icon-pixel.png" alt="像素风矢量桌面图标（Thor 启动器 3D 卡片）" width="720">
 </p>
-<p align="center"><i>v1.5.3 起桌面图标为原创像素风矢量掌机：深蓝底 + 双屏游戏画面，VectorDrawable 无损缩放</i></p>
+<p align="center"><i>桌面图标为原创像素风矢量掌机：深蓝底 + 双屏游戏画面，VectorDrawable 无损缩放</i></p>
 
 <p align="center">
   <img src="docs/screenshots/main-ui.png" alt="RPDLShot 主界面" width="720">
 </p>
-<p align="center"><i>主界面：双屏模式、带壳合成、外壳颜色与「仅保存带壳图」开关</i></p>
+<p align="center"><i>主界面：截图模式、带壳合成、外壳颜色与「仅保存带壳图」开关，浅色卡片式布局</i></p>
 
 <p align="center">
   <img src="docs/screenshots/ball-menu.png" alt="悬浮球长按菜单" width="720">
@@ -68,15 +69,15 @@ SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设
 2. 打开「RPDLShot」，状态显示「Shizuku 已运行，但本应用还未授权」时，点「去授权」→「始终允许」。
 3. 选择截图模式（默认上下双屏）。
 4. 任选一种方式截图：
-   - 主界面点「立即截图（双屏）」；
+   - 主界面点「立即截图」；
    - 打开「悬浮球」开关，在游戏中单击悬浮球，或长按选模式；
    - 下拉通知栏 → 编辑（铅笔）→ 把「双屏截图」磁贴拖到快捷设置栏，游戏中下拉点按；
    - 桌面长按图标 →「立即截图」。
-5. 到 `Pictures/RPDLShot` 查看 `_main` / `_sub` 两张图。
+5. 到 `Pictures/RPDLShot` 查看 `_main` / `_sub` 两张图（双屏 + 带壳时另有 `_frame.png`）。
 
 ## 实现原理（适配要点）
 
-Shizuku UserService 运行在 shell 身份的独立进程，通过 AIDL 向 App 提供 `capture(role)`：
+Shizuku UserService 运行在 shell 身份的独立进程，通过 AIDL 向 App 提供 `capture(role)`、`prepare()`（预热解析并缓存两块物理屏的 display id）、`collapsePanel()`（shell 身份收起通知栏 / QS 面板）：
 
 1. `dumpsys display` 解析 `DisplayDeviceInfo{... uniqueId="local:<SF_ID>", <W> x <H> ...}`，
    按物理分辨率匹配主屏（1920×1080，物理面板报告为 1080×1920，兼容宽高互换）与副屏（1280×960）；
@@ -84,8 +85,7 @@ Shizuku UserService 运行在 shell 身份的独立进程，通过 AIDL 向 App 
 2. 关键坑：RP Duo Lite 上 `screencap -d` 需要的是 **SurfaceFlinger display id**
    （`uniqueId="local:..."` 里的长数字串，如 `4630947073007009410`），**不是**逻辑 displayId（0/2）；
    该数字超过 `int` 范围，必须按字符串处理。
-3. `screencap -p -d <SF_ID>` 输出 PNG 到 stdout，经 `ParcelFileDescriptor` 管道回传 App，
-   解码为 Bitmap 后用 MediaStore 写入 `Pictures/RPDLShot`（分区存储，无需存储权限）。
+3. `screencap -p -d <SF_ID>` 输出到 stdout，经 `ParcelFileDescriptor` 管道回传 App；两屏并行获取，任一屏失败 / 超时都不影响另一屏保存。原始帧直接解码为 Bitmap 用于合成，减少一次 PNG 编解码往返，最后用 MediaStore 写入 `Pictures/RPDLShot`（分区存储，无需存储权限）。
 
 > 未采用 DualCap 的无障碍 `AccessibilityService.takeScreenshot` 路线：该方案在部分 ROM 上有被系统
 > 拉黑/服务失效的风险，且直接写公共 Pictures 目录在 targetSdk 34 下有分区存储隐患。
@@ -118,7 +118,7 @@ sdk.dir=/path/to/Android/Sdk
 
 - **提示未授权 / 截图失败**：确认 Shizuku 服务在运行，且在 Shizuku App「授权管理」里允许了本应用。
 - **悬浮球不显示**：确认已授予「显示在其他应用上层」、悬浮球开关已打开；不要划掉前台服务通知。
-- **截到了设置页**：在游戏/目标画面中用悬浮球、磁贴或桌面快捷方式触发；主界面按钮会自动退到后台并延迟 0.55s 再截。
+- **截到了设置页**：在游戏/目标画面中用悬浮球、磁贴或桌面快捷方式触发；主界面按钮会自动退到后台并短暂延迟再截。
 - **某一块屏是黑的**：截图前确保两块屏都已点亮（副屏可能休眠，先按电源键唤醒）。
 - **磁贴找不到**：下拉 QS → 编辑（铅笔）→ 在「可用磁贴」里找「双屏截图」拖入。
 - **图片在哪**：`内部存储/Pictures/RPDLShot/`，相册或文件管理均可查看。
@@ -126,14 +126,14 @@ sdk.dir=/path/to/Android/Sdk
 ## 带壳合成图
 
 上下双屏模式下，若开启主界面「生成带壳合成图（真机外壳）」开关，会在两张原图之外额外保存一张
-`RPDL_<时间戳>_frame.png`：把主屏 / 副屏截图按标定坐标贴入 RP Duo Lite 写实外壳底图，
+`R_<yyMMdd_HHmmss>_frame.png`：把主屏 / 副屏截图按标定坐标贴入 RP Duo Lite 写实外壳底图，
 叠加玻璃反光，导出 DDS-Shot 风格的「外壳 + 双屏」合成图。贴入采用铺满标定屏幕框（FILL），
 无黑边、不裁切画面；默认同时保留原图 `_main` / `_sub`，也可打开「仅保存带壳合成图」开关只留 `_frame.png`。
 
-**v1.5.8 外壳配色**：主界面「外壳颜色」提供 灰彩（默认）、黑色、紫色、紫透、蓝透五种，选择存入
+**外壳配色**：主界面「外壳颜色」提供 灰彩（默认）、黑色、紫色、紫透、蓝透五种，选择存入
 `frame_color` 偏好并记忆，四个触发入口统一继承。五者均为 1384×1704 同几何底图（`assets/frame_*.webp`），
 屏幕坐标与按键完全一致；颜色只影响 `_frame.png`，不影响上下屏原图，文件名也不带颜色后缀，外壳外统一为白底。
-其中 **紫色** 按官方渲染图做了部件级换色：白色十字键、白色左摇杆帽、黄色右摇杆帽，ABXY 为 X/Y 白键、A 绿、
+其中 **紫色** 按官方渲染图做了部件级换色：十字键 / 左摇杆帽 / X·Y 白钮为中性浅灰，黄色右摇杆帽保留，ABXY 为 A 绿、
 B 红（黑色垫圈保留），十字键采用解析 SDF 几何重建，边缘平滑无白边毛边；**紫透** 为 AI 生成的半透明紫水晶壳，
 烟熏紫透明质感、深色摇杆与紫键帽；**蓝透** 为半透明冰青绿水晶壳（官方 Ice Blue），青绿透明质感、深色摇杆与青键帽。
 
@@ -142,10 +142,11 @@ B 红（黑色垫圈保留），十字键采用解析 SDF 几何重建，边缘�
 > 外壳外统一白底，十字键用解析 SDF 几何重建以消除键周毛边；紫透为 AI 半透明紫水晶壳，蓝透为半透明冰青绿水晶壳），并保留冷启动 Toast 修复。
 > **v1.5.9** 新增应用内自动更新（GitHub Releases API 检查、下载校验、Shizuku 静默安装 / 系统安装器兜底），并固化发布签名以便后续覆盖升级。
 > **v1.5.10** 修复更新弹窗把 Release 说明中的 Markdown 标记（`#` 标题、`**` 加粗、反引号、列表符号等）直接当纯文本显示的问题，客户端自动清洗为干净纯文本。
+> **v1.6.0** 主界面重构为浅色卡片式布局（三枚模式图标 + 像素风标题字体）；截图链路提速（display id 预热缓存、双屏并行、raw 帧免 PNG 编解码往返、磁贴自动收起面板、快门声按下即响）；下载窗支持取消更新 / 后台下载并补后台进度与完成通知；通知与 Toast 文案精简；文件名精简为 `R_<yyMMdd_HHmmss>_main/_sub/_frame`；对外壳精修一轮——黑壳压暗去灰、紫壳加深并修直角黑边 / 副屏下沿加宽 / 三处按键摇杆加中性灰、蓝透黑边提纯。
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.5.10-release.apk`，
+前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.6.0-release.apk`，
 覆盖安装即可（同包名 `io.github.maxwall.rpdlshot`，自 v1.5.9 起使用固定发布签名，后续版本可直接覆盖升级；Shizuku 授权与设置均保留）。
 也可在 App 内「更新」区块点「检查更新」，由应用自动下载并安装新版本。
 

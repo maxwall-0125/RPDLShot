@@ -6,10 +6,10 @@
     <string name="title">RPDLShot  /  Dual Screen Shot</string>
 
     <string name="status_ready">Shizuku ready. You can capture now.</string>
-    <string name="status_off">Shizuku is not running. Start it first.</string>
-    <string name="status_no_perm">Shizuku is running, but this app is not authorized.</string>
+    <string name="status_off">Not running</string>
+    <string name="status_no_perm">Not authorized</string>
     <string name="shizuku_action">Shizuku authorization</string>
-    <string name="shizuku_start">Start Shizuku</string>
+    <string name="shizuku_start">Start</string>
     <string name="shizuku_grant">Authorize</string>
     <string name="start_shizuku_tip">Start the Shizuku service, then come back and authorize.</string>
     <string name="shizuku_not_installed">Shizuku not found. Install and start Shizuku first.</string>

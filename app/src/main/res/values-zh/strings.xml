@@ -6,10 +6,10 @@
     <string name="title">RPDLShot  /  双屏截图</string>
 
     <string name="status_ready">Shizuku 已就绪，可以截图</string>
-    <string name="status_off">Shizuku 未运行，请先启动 Shizuku</string>
-    <string name="status_no_perm">Shizuku 已运行，但本应用还未授权</string>
+    <string name="status_off">Shizuku 未运行</string>
+    <string name="status_no_perm">Shizuku 未授权</string>
     <string name="shizuku_action">Shizuku 授权</string>
-    <string name="shizuku_start">启动 Shizuku</string>
+    <string name="shizuku_start">启动</string>
     <string name="shizuku_grant">去授权</string>
     <string name="start_shizuku_tip">请在 Shizuku 中启动服务，再回到本应用授权</string>
     <string name="shizuku_not_installed">未检测到 Shizuku，请先安装并启动 Shizuku</string>

@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView statusView;
     private LinearLayout statusRow;
-    private Button shizukuBtn;
+    private TextView shizukuBtn;
     private Switch ballSwitch;
     private Switch soundSwitch;
     private Switch frameSwitch;
@@ -241,7 +241,7 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText(R.string.app_name);
-        title.setTextSize(18);
+        title.setTextSize(19);
         title.setTextColor(TEXT_TITLE);
         title.setTypeface(loadPixelTypeface(), Typeface.BOLD);
         left.addView(title);
@@ -249,26 +249,21 @@ public class MainActivity extends Activity {
         header.addView(left, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 头部右侧：状态文字 + 操作文字链，背景透明，与标题栏统一（不做色块）
+        // 头部右侧：状态文字 + 操作文字链，纯文字无背景、自然宽度不截断
         statusRow = new LinearLayout(this);
         statusRow.setOrientation(LinearLayout.HORIZONTAL);
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
 
         statusView = new TextView(this);
-        statusView.setTextSize(13);
+        statusView.setTextSize(14);
         statusView.setGravity(Gravity.CENTER_VERTICAL);
         statusRow.addView(statusView);
 
-        shizukuBtn = new Button(this);
+        shizukuBtn = new TextView(this);
         shizukuBtn.setText(R.string.shizuku_action);
         shizukuBtn.setTextColor(ACCENT);
-        shizukuBtn.setTextSize(12);
+        shizukuBtn.setTextSize(13);
         shizukuBtn.setGravity(Gravity.CENTER_VERTICAL);
-        shizukuBtn.setBackground(null);
-        shizukuBtn.setAllCaps(false);
-        shizukuBtn.setMinWidth(0);
-        shizukuBtn.setMinHeight(0);
-        shizukuBtn.setPadding(0, 0, 0, 0);
         shizukuBtn.setOnClickListener(v -> onShizukuButton());
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -305,21 +300,22 @@ public class MainActivity extends Activity {
         modeCard.addView(cardLabel(R.string.mode_label));
         modeRow = new RadioGroup(this);
         modeRow.setOrientation(RadioGroup.HORIZONTAL);
+        modeRow.setGravity(Gravity.CENTER_VERTICAL);
         int[] modeIcons = {R.drawable.ic_mode_both, R.drawable.ic_mode_main, R.drawable.ic_mode_sub};
         String[] modes = getResources().getStringArray(R.array.modes);
         for (int i = 0; i < modes.length; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setId(i);
             rb.setText(modes[i]);
-            rb.setTextSize(12);
+            rb.setTextSize(13);
             rb.setTextColor(TEXT_SUB);
             rb.setGravity(Gravity.CENTER);
             rb.setSingleLine(true);
             rb.setButtonDrawable(null);
             rb.setCompoundDrawablesWithIntrinsicBounds(0, modeIcons[i], 0, 0);
-            rb.setCompoundDrawablePadding(dp(4));
-            rb.setPadding(0, dp(4), 0, dp(4));
-            RadioGroup.LayoutParams mp = new RadioGroup.LayoutParams(0, dp(58), 1f);
+            rb.setCompoundDrawablePadding(dp(5));
+            rb.setPadding(0, dp(5), 0, dp(5));
+            RadioGroup.LayoutParams mp = new RadioGroup.LayoutParams(0, dp(62), 1f);
             mp.setMargins(dp(4), 0, dp(4), 0);
             modeRow.addView(rb, mp);
             rb.setChecked(i == CaptureController.getMode(this));
@@ -330,7 +326,8 @@ public class MainActivity extends Activity {
             syncFrameOnlySwitch();
             updateModeCards();
         });
-        modeCard.addView(modeRow);
+        modeCard.addView(modeRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         LinearLayout.LayoutParams modeLp = colCardLp();
         modeLp.weight = 1.15f;
         leftCol.addView(modeCard, modeLp);
@@ -366,19 +363,20 @@ public class MainActivity extends Activity {
         colorCard.addView(cardLabel(R.string.color_label));
         colorGroup = new RadioGroup(this);
         colorGroup.setOrientation(RadioGroup.HORIZONTAL);
+        colorGroup.setGravity(Gravity.CENTER_VERTICAL);
         String[] colorNames = getResources().getStringArray(R.array.colors);
         int currentColor = CaptureController.getColor(this);
         for (int i = 0; i < colorNames.length; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setId(i);
             rb.setText(colorNames[i]);
-            rb.setTextSize(11);
+            rb.setTextSize(12);
             rb.setGravity(Gravity.CENTER);
             rb.setSingleLine(true);
             rb.setButtonDrawable(null);
             rb.setMinWidth(0);
-            rb.setPadding(0, dp(6), 0, dp(6));
-            RadioGroup.LayoutParams clp = new RadioGroup.LayoutParams(0, dp(40), 1f);
+            rb.setPadding(0, dp(7), 0, dp(7));
+            RadioGroup.LayoutParams clp = new RadioGroup.LayoutParams(0, dp(44), 1f);
             clp.setMargins(dp(3), 0, dp(3), 0);
             colorGroup.addView(rb, clp);
             rb.setChecked(i == currentColor);
@@ -388,7 +386,8 @@ public class MainActivity extends Activity {
                     .edit().putInt(CaptureController.KEY_COLOR, id).apply();
             updateColorCards();
         });
-        colorCard.addView(colorGroup);
+        colorCard.addView(colorGroup, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         LinearLayout.LayoutParams colorLp = colCardLp();
         colorLp.weight = 1.15f;
         rightCol.addView(colorCard, colorLp);
@@ -429,7 +428,7 @@ public class MainActivity extends Activity {
         updRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView versionView = new TextView(this);
-        versionView.setTextSize(13);
+        versionView.setTextSize(14);
         versionView.setTextColor(TEXT_SUB);
         versionView.setText(getString(R.string.update_version_label,
                 BuildConfig.VERSION_NAME));
@@ -438,6 +437,7 @@ public class MainActivity extends Activity {
 
         checkUpdateBtn = new Button(this);
         checkUpdateBtn.setText(R.string.update_check_button);
+        checkUpdateBtn.setTextSize(14);
         checkUpdateBtn.setTextColor(ACCENT);
         checkUpdateBtn.setBackground(cardStrokeBg(ACCENT));
         checkUpdateBtn.setAllCaps(false);
@@ -447,7 +447,7 @@ public class MainActivity extends Activity {
         checkUpdateBtn.setPadding(dp(16), 0, dp(16), 0);
         checkUpdateBtn.setOnClickListener(v -> checkForUpdate(true));
         updRow.addView(checkUpdateBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)));
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)));
         updCard.addView(updRow);
 
         autoUpdateSwitch = newSwitch(R.string.update_auto_switch);
@@ -466,11 +466,11 @@ public class MainActivity extends Activity {
         infoCard.addView(hintText(R.string.tile_hint));
         infoCard.addView(hintText(R.string.save_dir_hint));
         strip.addView(infoCard, new LinearLayout.LayoutParams(
-                0, dp(86), 1f));
+                0, dp(92), 1f));
 
         // 更新卡（右）：版本号 + 检查更新按钮 + 自动更新开关
         LinearLayout.LayoutParams updLp = new LinearLayout.LayoutParams(
-                0, dp(86), 1f);
+                0, dp(92), 1f);
         updLp.leftMargin = dp(10);
         strip.addView(updCard, updLp);
 
@@ -483,7 +483,7 @@ public class MainActivity extends Activity {
         // ---------- 底部固定：立即截图 ----------
         Button captureBtn = new Button(this);
         captureBtn.setText(R.string.capture_now);
-        captureBtn.setTextSize(19);
+        captureBtn.setTextSize(20);
         captureBtn.setTypeface(Typeface.DEFAULT_BOLD);
         captureBtn.setTextColor(Color.WHITE);
         GradientDrawable btnBg = new GradientDrawable();
@@ -497,7 +497,7 @@ public class MainActivity extends Activity {
         bottomBar.setPadding(pad, dp(6), pad, dp(12));
         bottomBar.setBackgroundColor(BG_ROOT);
         bottomBar.addView(captureBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
         root.addView(bottomBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -525,7 +525,7 @@ public class MainActivity extends Activity {
         bg.setCornerRadius(dp(16));
         bg.setStroke(dp(1), CARD_STROKE);
         c.setBackground(bg);
-        c.setPadding(dp(14), dp(6), dp(14), dp(6));
+        c.setPadding(dp(16), dp(8), dp(16), dp(8));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(6);
@@ -545,13 +545,13 @@ public class MainActivity extends Activity {
     private Switch newSwitch(int textRes) {
         Switch sw = new Switch(this);
         sw.setText(textRes);
-        sw.setTextSize(14);
+        sw.setTextSize(15);
         sw.setTextColor(TEXT_BODY);
         sw.setPadding(0, 0, 0, 0);
         sw.setMinimumHeight(0);
         sw.setMinHeight(0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
         sw.setLayoutParams(lp);
         return sw;
     }
@@ -560,9 +560,9 @@ public class MainActivity extends Activity {
     private TextView cardLabel(int textRes) {
         TextView tv = new TextView(this);
         tv.setText(textRes);
-        tv.setTextSize(13);
+        tv.setTextSize(14);
         tv.setTextColor(TEXT_HINT);
-        tv.setPadding(dp(2), 0, dp(2), dp(4));
+        tv.setPadding(dp(2), 0, dp(2), dp(5));
         return tv;
     }
 
@@ -570,10 +570,10 @@ public class MainActivity extends Activity {
     private TextView hintText(int textRes) {
         TextView tv = new TextView(this);
         tv.setText(textRes);
-        tv.setTextSize(12);
+        tv.setTextSize(13);
         tv.setTextColor(TEXT_SUB);
         tv.setLineSpacing(dp(1), 1f);
-        tv.setPadding(dp(2), dp(3), dp(2), 0);
+        tv.setPadding(dp(2), dp(4), dp(2), 0);
         return tv;
     }
 

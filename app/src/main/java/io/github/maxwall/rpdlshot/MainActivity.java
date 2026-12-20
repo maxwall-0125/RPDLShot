@@ -234,24 +234,17 @@ public class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(pad, dp(10), pad, dp(6));
+        header.setPadding(pad, dp(6), pad, dp(2));
 
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
 
         TextView title = new TextView(this);
         title.setText(R.string.app_name);
-        title.setTextSize(20);
+        title.setTextSize(18);
         title.setTextColor(TEXT_TITLE);
         title.setTypeface(loadPixelTypeface(), Typeface.BOLD);
         left.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText(R.string.tile_label);
-        subtitle.setTextSize(13);
-        subtitle.setTextColor(ACCENT);
-        subtitle.setPadding(0, dp(2), 0, 0);
-        left.addView(subtitle);
 
         header.addView(left, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -460,9 +453,11 @@ public class MainActivity extends Activity {
         autoUpdateSwitch = newSwitch(R.string.update_auto_switch);
         autoUpdateSwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
                 .getBoolean(CaptureController.KEY_AUTO_UPDATE, true));
-        autoUpdateSwitch.setOnCheckedChangeListener((b, on) ->
-                getSharedPreferences(CaptureController.PREFS, 0)
-                        .edit().putBoolean(CaptureController.KEY_AUTO_UPDATE, on).apply());
+        autoUpdateSwitch.setOnCheckedChangeListener((b, on) -> {
+            getSharedPreferences(CaptureController.PREFS, 0)
+                    .edit().putBoolean(CaptureController.KEY_AUTO_UPDATE, on).apply();
+            tintSwitch(autoUpdateSwitch, on);
+        });
         updCard.addView(autoUpdateSwitch);
 
         // 说明卡：磁贴引导 + 保存位置（左，与右侧更新卡等高、文字垂直居中）
@@ -491,8 +486,8 @@ public class MainActivity extends Activity {
         captureBtn.setTextSize(19);
         captureBtn.setTypeface(Typeface.DEFAULT_BOLD);
         captureBtn.setTextColor(Color.WHITE);
-        GradientDrawable btnBg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{ACCENT_LIGHT, ACCENT_DARK});
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setColor(ACCENT_DARK);
         btnBg.setCornerRadius(dp(16));
         captureBtn.setBackground(btnBg);
         captureBtn.setOnClickListener(v -> doCapture());
@@ -608,7 +603,7 @@ public class MainActivity extends Activity {
         if (sw == null) return;
         sw.setPadding(0, 0, 0, 0);
         sw.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
-        sw.setTrackTintList(ColorStateList.valueOf(on ? ACCENT : 0xFFC9D1DB));
+        sw.setTrackTintList(ColorStateList.valueOf(on ? ACCENT_DARK : 0xFFC9D1DB));
     }
 
     /** 加载像素字体（拉丁标题）；缺失时回退粗体默认字体。 */

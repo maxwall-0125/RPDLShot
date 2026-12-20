@@ -1,11 +1,11 @@
 # RPDLShot — Retroid Pocket Duo Lite 双屏一键截图
 
-**最新版本 v1.6.2（versionCode 20）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
+**最新版本 v1.6.3（versionCode 21）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
 
 为 Retroid Pocket Duo Lite（Android 15，主屏 1920×1080 / 副屏 1280×960）制作的双屏截图工具。
 基于 [DDS-Shot](https://github.com/bestoko/DDS-Shot) 的 Shizuku + `screencap` 方案，参考
 [DualCap](https://github.com/Maditer/DualCap) 的悬浮交互，针对 RP Duo Lite 的双屏分辨率与
-SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设置磁贴、真机外壳带壳合成与 **5 种外壳配色（灰彩 / 黑色 / 紫色 / 紫透 / 蓝透）**。v1.6.0 起主界面改为浅色卡片式布局，配合三枚模式图标与像素风标题字体；v1.6.1 进一步简约化头部状态、优化悬浮球贴边吸附与透明度，并在截图成功后弹出可一键分享的气泡；v1.6.2 修复应用内更新下载完成后不安装的链路问题。
+SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设置磁贴、真机外壳带壳合成与 **5 种外壳配色（灰彩 / 黑色 / 紫色 / 紫透 / 蓝透）**。v1.6.0 起主界面改为浅色卡片式布局，配合三枚模式图标与像素风标题字体；v1.6.1 进一步简约化头部状态、优化悬浮球贴边吸附与透明度，并在截图成功后弹出可一键分享的气泡；v1.6.2 修复应用内更新下载完成后不安装的链路问题；v1.6.3 收窄标题栏（移除副标题、收紧上下间距），并统一加深开关与「立即截图」按钮的强调色、修复自动更新开关拨开后着色不刷新。
 
 <p align="center">
   <img src="docs/screenshots/frame-colors.png" alt="RPDLShot 五色外壳真机总览：灰彩 / 黑色 / 紫色 / 紫透 / 蓝透" width="760">
@@ -151,10 +151,11 @@ B 红（黑色垫圈保留），十字键采用解析 SDF 几何重建，边缘�
 > **v1.6.0** 主界面重构为浅色卡片式布局（三枚模式图标 + 像素风标题字体）；截图链路提速（display id 预热缓存、双屏并行、raw 帧免 PNG 编解码往返、磁贴自动收起面板、快门声按下即响）；下载窗支持取消更新 / 后台下载并补后台进度与完成通知；通知与 Toast 文案精简；文件名精简为 `R_<yyMMdd_HHmmss>_main/_sub/_frame`；对外壳精修一轮——黑壳压暗去灰、紫壳加深并修直角黑边 / 副屏下沿加宽 / 三处按键摇杆加中性灰、蓝透黑边提纯。
 > **v1.6.1** 头部状态简约化：状态文字融入标题栏，去掉胶囊底色 / 描边与独立按钮样式，三态仅靠文字色区分；悬浮球靠近边缘自动吸附最近侧边（停在中部保持松手位置），贴边停靠透明度 10%、中部停留或拖动 50%；截图成功后左下角弹出带缩略图的分享气泡，点「分享」调起系统分享面板、3 秒自动消失，并去掉成功后重复的「截图成功」Toast（部分 / 全部失败提示保留）。
 > **v1.6.2** 修复应用内更新「下载完成后不安装」的问题：静默安装前先把安装包搬到 `/data/local/tmp/` 再调 `pm install`（规避 Android 15 下 system_server 无法读取 App 私有目录的 SELinux 限制），补声明 `REQUEST_INSTALL_PACKAGES` 权限以便系统安装器兜底正常拉起，并把 `pm install` 的退出码与输出写入日志便于排查。
+> **v1.6.3** 界面微调：标题栏去掉「双屏截图」副标题并收紧上下间距，单行标题让出主页面空间；修复「自动检查更新」开关拨开后轨道不刷新强调色（补着色调用）；开关开启轨道与「立即截图」按钮统一加深为深青绿，按钮由横向渐变改为纯色。
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.6.2-release.apk`，
+前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.6.3-release.apk`，
 覆盖安装即可（同包名 `io.github.maxwall.rpdlshot`，自 v1.5.9 起使用固定发布签名，后续版本可直接覆盖升级；Shizuku 授权与设置均保留）。
 也可在 App 内「更新」区块点「检查更新」，由应用自动下载并安装新版本。
 

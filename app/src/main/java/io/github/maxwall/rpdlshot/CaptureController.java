@@ -18,12 +18,13 @@ import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.util.Log;
 
-import java.io.ByteArrayOutputStream;
+import java.io.BufferedOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -64,8 +65,16 @@ public final class CaptureController {
     private static final String TAG = "RPDLShot";
 
     private static final ExecutorService WORKERS = Executors.newFixedThreadPool(3);
+    /** 原图 PNG 编码/落盘专用线程池：与带壳合成、带壳保存并行，不再排队串行。 */
+    private static final ExecutorService SAVERS = Executors.newFixedThreadPool(2);
     private static final AtomicBoolean BUSY = new AtomicBoolean(false);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    /** 读取 raw 像素用的 direct buffer，按线程复用（避免每次分配 8MB 且满足 copyPixelsFromBuffer 的 direct 要求）。 */
+    private static final ThreadLocal<ByteBuffer> PIXEL_BUFFER = new ThreadLocal<>();
+
+    /** FastPng 压缩参数：zlib 等级 3 与等级 1 耗时接近、体积更接近 Skia 默认；不做行滤波最省时。 */
+    private static final int PNG_LEVEL = 3;
 
     /** 常驻复用的 Shizuku UserService 连接：截图后不解绑，省去每次 fork :capture 进程、握手与 dumpsys 的固定开销。 */
     private static volatile ICapture cachedService;
@@ -128,6 +137,11 @@ public final class CaptureController {
                     cachedService.prepare();
                 } catch (Throwable ignored) {
                 }
+                // 预热带壳底图与玻璃反光贴图缓存，避免首次截图时才解码底图
+                try {
+                    FrameComposer.preload(c, getColor(c));
+                } catch (Throwable ignored) {
+                }
             } catch (Throwable t) {
                 Log.w(TAG, "warmUp failed", t);
             } finally {
@@ -162,10 +176,17 @@ public final class CaptureController {
         return ctx.getSharedPreferences(PREFS, 0).getInt(KEY_MODE, MODE_BOTH);
     }
 
-    /** 当前外壳配色 index（未设置或越界时回退 0=灰彩；旧版冰蓝/透紫已下线，读到也兜底为 0）。 */
+    /**
+     * 当前外壳配色 index（未设置或越界时回退 0=灰彩；旧版冰蓝/透紫已下线，读到也兜底为 0）。
+     * 黑色(1) / 紫色(2) 暂未上线、界面不可选：即便旧设置里存着也统一回退 0=灰彩，
+     * 保证截图合成不会用到这两色。
+     */
     public static int getColor(Context ctx) {
         int c = ctx.getSharedPreferences(PREFS, 0).getInt(KEY_COLOR, 0);
-        return (c >= 0 && c <= 4) ? c : 0;
+        if (c < 0 || c > 4 || c == 1 || c == 2) {
+            return 0;
+        }
+        return c;
     }
 
     /** 按当前设置里的模式截图。 */
@@ -245,6 +266,15 @@ public final class CaptureController {
                     }
                 }
 
+                // 带壳合成相关设置提前读取：若本次可能需要带壳图，在等 screencap 的同时并行预拷贝底图，
+                // 把底图复制（约 20~35ms）移出截图关键路径。
+                final boolean frameEnabled = ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_FRAME, true);
+                final boolean frameOnly = ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_FRAME_ONLY, false);
+                final int frameColor = getColor(ctx);
+                final Future<Bitmap> frameBaseF = (mode == MODE_BOTH && frameEnabled)
+                        ? SAVERS.submit(() -> FrameComposer.prepareMutableBase(ctx, frameColor))
+                        : null;
+
                 final String stamp = new SimpleDateFormat("yyMMdd_HHmmss", Locale.getDefault())
                         .format(new Date());
                 final Future<Bitmap> mainF =
@@ -276,26 +306,55 @@ public final class CaptureController {
                 final long tShot = System.currentTimeMillis();
                 Log.i(TAG, "perf: shot both=" + (tShot - tBind) + "ms");
 
-                // 带壳合成与“仅保留带壳图”开关（在保存原图前读取，决定原图是否落盘）
-                boolean frameEnabled = ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_FRAME, true);
-                boolean frameOnly = ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_FRAME_ONLY, false);
-                int frameColor = getColor(ctx);
+                // 带壳合成与“仅保留带壳图”开关已在等待截图前读取，决定原图是否落盘
                 boolean bothScreensOk = main != null && sub != null;
-                // 双屏都成功且开启“带壳合成”才尝试合成；在当前后台线程同步合成，避免占满固定 3 线程池。
+                // 双屏都成功且开启“带壳合成”才尝试合成。
                 boolean frameAttempted = mode == MODE_BOTH && bothScreensOk && frameEnabled;
                 // “仅保留带壳图”只在本次确实能合成 frame 时生效；否则回退为保存原图，避免一张都没有。
                 boolean frameOnlyActive = frameOnly && frameAttempted;
 
+                // 原图保存立即并行启动（不等带壳合成）；“仅保留带壳图”模式先只合成，失败时再回退保存原图。
+                final Bitmap mainBmp = main;
+                final Bitmap subBmp = sub;
+                Future<Uri> mainSaveF = null;
+                Future<Uri> subSaveF = null;
+                if (!frameOnlyActive) {
+                    if (mainBmp != null) {
+                        mainSaveF = SAVERS.submit(() -> save(ctx, mainBmp, "R_" + stamp + "_main", true));
+                    }
+                    if (subBmp != null) {
+                        subSaveF = SAVERS.submit(() -> save(ctx, subBmp, "R_" + stamp + "_sub", true));
+                    }
+                }
+
+                // 取出提前拷贝好的带壳底图副本（通常此时早已完成）；本次用不上就回收
+                Bitmap preparedFrame = null;
+                if (frameBaseF != null) {
+                    try {
+                        preparedFrame = frameBaseF.get(400, TimeUnit.MILLISECONDS);
+                    } catch (Exception e) {
+                        Log.w(TAG, "prepared frame base unavailable", e);
+                    }
+                    if (!frameAttempted && preparedFrame != null) {
+                        try {
+                            preparedFrame.recycle();
+                        } catch (Exception ignored) {
+                        }
+                        preparedFrame = null;
+                    }
+                }
+
+                // 带壳图在当前线程合成并保存，同时原图在 SAVERS 线程池编码落盘，三张图互不排队。
                 boolean frameSaved = false;
                 Uri frameUri = null;
                 if (frameAttempted) {
                     Bitmap frameBmp = null;
                     try {
-                        frameBmp = FrameComposer.compose(ctx, main, sub, frameColor);
+                        frameBmp = FrameComposer.compose(ctx, main, sub, frameColor, preparedFrame);
                         if (frameBmp != null) {
-                            frameUri = save(ctx, frameBmp, "R_" + stamp + "_frame");
+                            // 带壳底图可能带透明圆角/半透明外壳，不能按全不透明处理（FastPng 会按需做预乘还原）
+                            frameUri = save(ctx, frameBmp, "R_" + stamp + "_frame", false);
                             frameSaved = true;
-                            saved++;
                         }
                     } catch (Throwable t) {
                         Log.e(TAG, "frame compose/save failed", t);
@@ -305,27 +364,58 @@ public final class CaptureController {
                                 frameBmp.recycle();
                             } catch (Exception ignored) {
                             }
+                        } else if (preparedFrame != null && !preparedFrame.isRecycled()) {
+                            try {
+                                preparedFrame.recycle();
+                            } catch (Exception ignored) {
+                            }
                         }
                     }
                 }
                 final long tFrame = System.currentTimeMillis();
 
-                // 上下屏原图落盘：
-                // 仅 frame 模式且 frame 成功 -> 跳过 _main/_sub（它们只用于内存合成，不写入相册）；
-                // 其余情况（常规三张、frame 合成失败回退、缺屏、单屏、带壳关闭）-> 照常保存成功的原图。
-                boolean skipOriginals = frameOnlyActive && frameSaved;
+                int savedCount = frameSaved ? 1 : 0;
                 Uri mainUri = null;
                 Uri subUri = null;
-                if (!skipOriginals) {
-                    if (main != null) {
-                        mainUri = save(ctx, main, "R_" + stamp + "_main");
-                        saved++;
+                if (frameOnlyActive) {
+                    if (!frameSaved) {
+                        // 回退：带壳合成/保存失败时保存原图，避免一张都没有
+                        if (main != null) {
+                            try {
+                                mainUri = save(ctx, main, "R_" + stamp + "_main", true);
+                                savedCount++;
+                            } catch (Exception e) {
+                                Log.e(TAG, "main save failed", e);
+                            }
+                        }
+                        if (sub != null) {
+                            try {
+                                subUri = save(ctx, sub, "R_" + stamp + "_sub", true);
+                                savedCount++;
+                            } catch (Exception e) {
+                                Log.e(TAG, "sub save failed", e);
+                            }
+                        }
                     }
-                    if (sub != null) {
-                        subUri = save(ctx, sub, "R_" + stamp + "_sub");
-                        saved++;
+                } else {
+                    if (mainSaveF != null) {
+                        try {
+                            mainUri = mainSaveF.get(20, TimeUnit.SECONDS);
+                            savedCount++;
+                        } catch (Exception e) {
+                            Log.e(TAG, "main save failed", e);
+                        }
+                    }
+                    if (subSaveF != null) {
+                        try {
+                            subUri = subSaveF.get(20, TimeUnit.SECONDS);
+                            savedCount++;
+                        } catch (Exception e) {
+                            Log.e(TAG, "sub save failed", e);
+                        }
                     }
                 }
+                saved = savedCount;
 
                 if (frameUri != null) shareUri = frameUri;
                 else if (mainUri != null) shareUri = mainUri;
@@ -334,7 +424,8 @@ public final class CaptureController {
                 success = saved > 0;
                 final long tEnd = System.currentTimeMillis();
                 Log.i(TAG, "perf: frame=" + (tFrame - tShot) + "ms save=" + (tEnd - tFrame)
-                        + "ms total=" + (tEnd - t0) + "ms saved=" + saved);
+                        + "ms total=" + (tEnd - t0) + "ms saved=" + saved + " frameOnlyActive=" + frameOnlyActive
+                        + " thread=" + android.os.SystemClock.elapsedRealtimeNanos() / 1000000);
                 // 快门声在触发入口（按下瞬间）即已播放，这里不再重复响。
                 resultMsg = buildResultMessage(ctx, mode, saved, mainErr, subErr,
                         frameSaved, frameAttempted, frameOnlyActive && frameSaved);
@@ -394,52 +485,60 @@ public final class CaptureController {
         return ctx.getString(R.string.capture_success);
     }
 
+    /**
+     * 取一屏截图：向 :capture 服务要 raw 帧文件 PFD → 直接读入 direct buffer → 装进 Bitmap。
+     * 读文件与装载各一次拷贝（旧实现经 ByteArrayOutputStream 增长 + toByteArray + direct.put 共 4 次拷贝）。
+     */
     private static Bitmap shot(ICapture service, int role) throws Exception {
-        try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(service.capture(role))) {
-            byte[] raw = readAll(in);
-            Bitmap bmp = decodeRaw(raw);
-            if (bmp == null || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) {
-                throw new IOException("raw decode failed role=" + role + " bytes=" + raw.length);
+        ParcelFileDescriptor pfd = service.capture(role);
+        try (ParcelFileDescriptor.AutoCloseInputStream fis =
+                     new ParcelFileDescriptor.AutoCloseInputStream(pfd)) {
+            FileChannel ch = fis.getChannel();
+            // 16 字节头：宽 / 高 / 格式 / 保留（小端）
+            ByteBuffer head = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+            readFully(ch, head);
+            head.flip();
+            int w = head.getInt();
+            int h = head.getInt();
+            head.getInt(); // 格式
+            head.getInt(); // 保留
+            if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+                throw new IOException("bad raw header " + w + "x" + h + " role=" + role);
             }
+            final int pixelBytes = w * h * 4;
+            ByteBuffer direct = PIXEL_BUFFER.get();
+            if (direct == null || direct.capacity() < pixelBytes) {
+                direct = ByteBuffer.allocateDirect(pixelBytes);
+                PIXEL_BUFFER.set(direct);
+            }
+            direct.clear();
+            direct.limit(pixelBytes);
+            readFully(ch, direct);
+            direct.flip();
+            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            // copyPixelsFromBuffer 的 native 路径要求 direct buffer；heap buffer 在此机型上装载会失败
+            bmp.copyPixelsFromBuffer(direct);
             Log.i(TAG, "shot role=" + role + " " + bmp.getWidth() + "x" + bmp.getHeight());
             return bmp;
         }
     }
 
-    /** 读尽管道流全部字节。 */
-    private static byte[] readAll(InputStream in) throws IOException {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream(64 * 1024);
-        byte[] buf = new byte[32768];
-        int n;
-        while ((n = in.read(buf)) != -1) {
-            bos.write(buf, 0, n);
+    /** 把 channel 剩余内容读满 dst；流提前结束（screencap 写失败/截断）抛 EOFException。 */
+    private static void readFully(FileChannel ch, ByteBuffer dst) throws IOException {
+        while (dst.hasRemaining()) {
+            int n = ch.read(dst);
+            if (n < 0) {
+                throw new EOFException("unexpected EOF, remaining=" + dst.remaining());
+            }
         }
-        return bos.toByteArray();
     }
 
-    /** 解析 screencap 原始帧：16 字节头（宽/高/格式/保留，小端）+ RGBA_8888 像素。 */
-    private static Bitmap decodeRaw(byte[] data) {
-        if (data == null || data.length < 16) return null;
-        ByteBuffer head = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
-        int w = head.getInt();
-        int h = head.getInt();
-        head.getInt(); // 格式
-        head.getInt(); // 保留
-        if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return null;
-        int pixelBytes = w * h * 4;
-        if (data.length < 16 + pixelBytes) return null;
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        // copyPixelsFromBuffer 的 native 路径要求 direct buffer；heap buffer 在此机型上装载会失败，
-        // 先把像素段拷入 direct ByteBuffer 再一次性装载。
-        ByteBuffer direct = ByteBuffer.allocateDirect(pixelBytes);
-        direct.put(data, 16, pixelBytes);
-        direct.position(0);
-        bmp.copyPixelsFromBuffer(direct);
-        return bmp;
-    }
-
-    /** 通过 MediaStore 保存到 Pictures/RPDLShot，兼容 Android 10+ 分区存储；返回可分享的 Uri。 */
-    private static Uri save(Context ctx, Bitmap image, String name) throws Exception {
+    /**
+     * 通过 MediaStore 保存到 Pictures/RPDLShot，兼容 Android 10+ 分区存储；返回可分享的 Uri。
+     *
+     * @param opaque true 表示位图所有像素 alpha 均为 255（原始截图）；false 用于带透明圆角/半透明外壳的带壳图
+     */
+    private static Uri save(Context ctx, Bitmap image, String name, boolean opaque) throws Exception {
         ContentResolver resolver = ctx.getContentResolver();
         ContentValues values = new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME, name + ".png");
@@ -449,10 +548,12 @@ public final class CaptureController {
 
         Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
         if (uri == null) throw new IOException("MediaStore insert failed");
-        try (OutputStream out = resolver.openOutputStream(uri)) {
-            if (out == null || !image.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                throw new IOException("compress failed");
-            }
+        try (OutputStream os = resolver.openOutputStream(uri)) {
+            if (os == null) throw new IOException("openOutputStream returned null");
+            // 自研轻量 PNG 编码（FastPng）：比 Bitmap.compress(PNG, 100) 快数倍，输出标准无损 PNG
+            BufferedOutputStream out = new BufferedOutputStream(os, 64 * 1024);
+            FastPng.write(image, out, PNG_LEVEL, FastPng.FILTER_NONE, opaque);
+            out.flush();
         } catch (Exception e) {
             resolver.delete(uri, null, null);
             throw e;

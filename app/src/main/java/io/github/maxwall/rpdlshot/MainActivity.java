@@ -21,6 +21,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.ImageView;
@@ -76,6 +77,13 @@ public class MainActivity extends Activity {
     private Button checkUpdateBtn;
     private RadioGroup modeRow;
     private RadioGroup colorGroup;
+    private TextView colorSoonView;
+    /** 当前生效的外壳颜色（灰彩/紫透/蓝透）；黑/紫暂未上线不参与选中。 */
+    private int activeColor = 0;
+    /** “待上线”提示自动隐藏。 */
+    private final Runnable hideColorSoon = () -> {
+        if (colorSoonView != null) colorSoonView.setVisibility(View.GONE);
+    };
 
     // 应用内更新状态
     private AlertDialog downloadDialog;
@@ -111,6 +119,8 @@ public class MainActivity extends Activity {
             {0xFFA99BB7, 0xFF7E6F8C, 0xFF675977}, // 3 紫透
             {0xFFDCEEF0, 0xFFB4CDD2, 0xFF9DBFC6}  // 4 蓝透
     };
+    /** 暂未上线的颜色（黑/紫）：置灰不可选，点击只在“外壳颜色”后提示“待上线”。 */
+    private static final boolean[] COLOR_COMING_SOON = {false, true, true, false, false};
 
     private boolean pendingCapture = false;
     private boolean resumed = false;
@@ -244,6 +254,7 @@ public class MainActivity extends Activity {
         title.setTextSize(19);
         title.setTextColor(TEXT_TITLE);
         title.setTypeface(loadPixelTypeface(), Typeface.BOLD);
+        title.setTag("skip_body_font");
         left.addView(title);
 
         header.addView(left, new LinearLayout.LayoutParams(
@@ -360,12 +371,25 @@ public class MainActivity extends Activity {
 
         // ---------- 卡片：外壳颜色 ----------
         LinearLayout colorCard = newCard();
-        colorCard.addView(cardLabel(R.string.color_label));
+        // 标题行：“外壳颜色” + 点击未上线颜色时在其后出现的“待上线”
+        LinearLayout colorLabelRow = new LinearLayout(this);
+        colorLabelRow.setOrientation(LinearLayout.HORIZONTAL);
+        colorLabelRow.setGravity(Gravity.CENTER_VERTICAL);
+        colorLabelRow.addView(cardLabel(R.string.color_label));
+        colorSoonView = new TextView(this);
+        colorSoonView.setText(R.string.color_soon);
+        colorSoonView.setTextSize(12);
+        colorSoonView.setTextColor(STATE_NO_PERM);
+        colorSoonView.setPadding(dp(4), 0, 0, dp(5));
+        colorSoonView.setVisibility(View.GONE);
+        colorLabelRow.addView(colorSoonView);
+        colorCard.addView(colorLabelRow);
         colorGroup = new RadioGroup(this);
         colorGroup.setOrientation(RadioGroup.HORIZONTAL);
         colorGroup.setGravity(Gravity.CENTER_VERTICAL);
         String[] colorNames = getResources().getStringArray(R.array.colors);
         int currentColor = CaptureController.getColor(this);
+        activeColor = currentColor;
         for (int i = 0; i < colorNames.length; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setId(i);
@@ -382,6 +406,22 @@ public class MainActivity extends Activity {
             rb.setChecked(i == currentColor);
         }
         colorGroup.setOnCheckedChangeListener((g, id) -> {
+            if (id < 0 || id >= COLOR_COMING_SOON.length) {
+                return;
+            }
+            if (COLOR_COMING_SOON[id]) {
+                // 黑/紫暂未上线：不保存、不选中，恢复原选中项并在标题后提示“待上线”
+                showColorSoon();
+                final int keep = activeColor;
+                colorGroup.post(() -> {
+                    if (colorGroup.getCheckedRadioButtonId() != keep) {
+                        colorGroup.check(keep);
+                    }
+                    updateColorCards();
+                });
+                return;
+            }
+            activeColor = id;
             getSharedPreferences(CaptureController.PREFS, 0)
                     .edit().putInt(CaptureController.KEY_COLOR, id).apply();
             updateColorCards();
@@ -485,6 +525,7 @@ public class MainActivity extends Activity {
         captureBtn.setText(R.string.capture_now);
         captureBtn.setTextSize(20);
         captureBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        captureBtn.setTag("skip_body_font");
         captureBtn.setTextColor(Color.WHITE);
         GradientDrawable btnBg = new GradientDrawable();
         btnBg.setColor(ACCENT_DARK);
@@ -511,7 +552,39 @@ public class MainActivity extends Activity {
         updateModeCards();
         updateColorCards();
 
+        applyBodyTypeface(root);
         setContentView(root);
+    }
+
+    /** 正文字体（系统 sans-serif / Noto 可变字重 SemiBold 600），按需懒加载缓存。 */
+    private static Typeface bodyTypeface;
+
+    private static Typeface getBodyTypeface() {
+        if (bodyTypeface == null) {
+            try {
+                bodyTypeface = Typeface.create(
+                        Typeface.create("sans-serif", Typeface.NORMAL), 600, false);
+            } catch (Throwable t) {
+                bodyTypeface = Typeface.DEFAULT;
+            }
+        }
+        return bodyTypeface;
+    }
+
+    /** 递归统一正文文字字重；标题（像素字体）与"立即截图"主按钮（跳过标记）保持原样。 */
+    private void applyBodyTypeface(View v) {
+        if (v instanceof TextView) {
+            TextView tv = (TextView) v;
+            if (!"skip_body_font".equals(tv.getTag())) {
+                tv.setTypeface(getBodyTypeface());
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                applyBodyTypeface(g.getChildAt(i));
+            }
+        }
     }
 
     // ---------- 界面辅助 ----------
@@ -735,7 +808,8 @@ public class MainActivity extends Activity {
         boolean enabled = colorGroup.isEnabled();
         for (int i = 0; i < colorGroup.getChildCount(); i++) {
             RadioButton rb = (RadioButton) colorGroup.getChildAt(i);
-            boolean selected = (i == checked);
+            boolean comingSoon = i < COLOR_COMING_SOON.length && COLOR_COMING_SOON[i];
+            boolean selected = (i == checked) && !comingSoon;
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(12));
             if (COLOR_CARD_GRADIENT[i] != null) {
@@ -751,8 +825,19 @@ public class MainActivity extends Activity {
             }
             rb.setBackground(bg);
             rb.setTextColor(COLOR_CARD_TEXT[i]);
-            rb.setAlpha(enabled ? 1f : 0.4f);
+            // 未上线颜色常驻置灰（半透明）；整体不可用时再统一下调
+            rb.setAlpha(!enabled ? 0.4f : (comingSoon ? 0.35f : 1f));
         }
+    }
+
+    /** 在“外壳颜色”后临时显示“待上线”，2.5 秒后自动隐藏。 */
+    private void showColorSoon() {
+        if (colorSoonView == null) {
+            return;
+        }
+        colorSoonView.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideColorSoon);
+        handler.postDelayed(hideColorSoon, 2500);
     }
 
     /**

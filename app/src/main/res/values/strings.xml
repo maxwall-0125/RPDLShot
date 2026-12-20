@@ -27,6 +27,7 @@
     <string name="frame_only_hint">Both-screens + shell on only; originals restored on failure.</string>
 
     <string name="color_label">Shell color</string>
+    <string name="color_soon">Coming soon</string>
     <string name="color_hint">Both-screens + shell on only; affects _frame.png only.</string>
     <string-array name="colors">
         <item>Gray</item>

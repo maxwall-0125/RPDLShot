@@ -46,6 +46,14 @@ public final class FrameComposer {
     /** 各配色原始底图只读缓存：webp 只解压解码一次，每次合成时拷贝一份可变副本，省去重复解压。 */
     private static final Bitmap[] FRAME_CACHE = new Bitmap[COLOR_ASSETS.length];
 
+    /**
+     * 预渲染的玻璃反光贴图缓存（主屏 969×568、副屏 665×522 @1384×1704 底图）。
+     * 反光只取决于屏幕框尺寸、与外壳配色无关，只需画一次；合成时按框贴上去即可，
+     * 免去每次新建两层 LinearGradient 并实时渲染约 20~27ms。
+     */
+    private static Bitmap glareMain;
+    private static Bitmap glareSub;
+
     /** 标定基准尺寸（离线底图的像素尺寸）。 */
     private static final float BASE_W = 1384f;
     private static final float BASE_H = 1704f;
@@ -62,22 +70,75 @@ public final class FrameComposer {
         return compose(ctx, main, sub, COLOR_DEFAULT);
     }
 
-    /** 合成带壳图；任一截图为空或底图解码失败时返回 null（调用方降级为只保存原图）。 */
+    /** 兼容旧调用：自行解码/拷贝底图。 */
     public static Bitmap compose(Context ctx, Bitmap main, Bitmap sub, int color) {
-        if (main == null || sub == null) {
-            return null;
-        }
+        return compose(ctx, main, sub, color, null);
+    }
+
+    /**
+     * 预拷贝底图可变副本：在等待 screencap（约 300ms）的同时于其它线程先把底图复制好，
+     * 合成时直接在其上绘制，把复制开销（约 20~35ms）移出截图关键路径。
+     * 返回的位图交给重载 compose(..., preparedFrame) 使用并由其/调用方回收；失败返回 null。
+     */
+    public static Bitmap prepareMutableBase(Context ctx, int color) {
         int c = normalizeColor(color);
         Bitmap base = getBaseFrame(ctx, c);
         if (base == null && c != COLOR_DEFAULT) {
-            // 指定配色资产缺失/解码失败时回退到默认灰彩，保证仍能出图
             base = getBaseFrame(ctx, COLOR_DEFAULT);
         }
         if (base == null) {
             return null;
         }
+        try {
+            return base.copy(Bitmap.Config.ARGB_8888, true);
+        } catch (Throwable t) {
+            Log.w(TAG, "prepareMutableBase failed", t);
+            return null;
+        }
+    }
+
+    /**
+     * 预热：在后台提前解码当前配色底图并生成主/副屏反光贴图缓存，
+     * 把首次合成的底图解码（~40ms）与反光渲染（~25ms）移出截图关键路径。
+     */
+    public static void preload(Context ctx, int color) {
+        int c = normalizeColor(color);
+        Bitmap base = getBaseFrame(ctx, c);
+        if (base == null && c != COLOR_DEFAULT) {
+            base = getBaseFrame(ctx, COLOR_DEFAULT);
+        }
+        if (base == null) {
+            return;
+        }
+        float sx = base.getWidth() / BASE_W;
+        float sy = base.getHeight() / BASE_H;
+        getGlare(scaleBox(MAIN_BOX, sx, sy), true);
+        getGlare(scaleBox(SUB_BOX, sx, sy), false);
+    }
+
+    /**
+     * 合成带壳图；任一截图为空或底图解码失败时返回 null（调用方降级为只保存原图）。
+     *
+     * @param preparedFrame 可选的预拷贝底图副本（由 prepareMutableBase 在等截图期间生成）；为 null 时现场解码并拷贝
+     */
+    public static Bitmap compose(Context ctx, Bitmap main, Bitmap sub, int color, Bitmap preparedFrame) {
+        if (main == null || sub == null) {
+            return null;
+        }
+        int c = normalizeColor(color);
         // 拷贝一份可变副本在其上绘制；缓存的原始底图保持只读，不被污染。
-        Bitmap frame = base.copy(Bitmap.Config.ARGB_8888, true);
+        Bitmap frame = preparedFrame;
+        if (frame == null) {
+            Bitmap base = getBaseFrame(ctx, c);
+            if (base == null && c != COLOR_DEFAULT) {
+                // 指定配色资产缺失/解码失败时回退到默认灰彩，保证仍能出图
+                base = getBaseFrame(ctx, COLOR_DEFAULT);
+            }
+            if (base == null) {
+                return null;
+            }
+            frame = base.copy(Bitmap.Config.ARGB_8888, true);
+        }
         if (frame == null) {
             return null;
         }
@@ -100,8 +161,19 @@ public final class FrameComposer {
             drawScreen(canvas, main, mainBox);
             drawScreen(canvas, sub, subBox);
 
-            drawGlare(canvas, mainBox);
-            drawGlare(canvas, subBox);
+            // 贴预渲染好的玻璃反光贴图（首次会现画并缓存），代替每次实时绘制两层渐变
+            Bitmap gMain = getGlare(mainBox, true);
+            Bitmap gSub = getGlare(subBox, false);
+            if (gMain != null) {
+                canvas.drawBitmap(gMain, null, mainBox, new Paint(Paint.FILTER_BITMAP_FLAG));
+            } else {
+                drawGlare(canvas, mainBox);
+            }
+            if (gSub != null) {
+                canvas.drawBitmap(gSub, null, subBox, new Paint(Paint.FILTER_BITMAP_FLAG));
+            } else {
+                drawGlare(canvas, subBox);
+            }
 
             return frame;
         } catch (Throwable t) {
@@ -122,7 +194,7 @@ public final class FrameComposer {
     }
 
     /** 取配色底图（命中缓存直接返回，否则解码并缓存）。返回的底图仅供只读，勿直接在其上绘制。 */
-    private static Bitmap getBaseFrame(Context ctx, int color) {
+    private static synchronized Bitmap getBaseFrame(Context ctx, int color) {
         int c = normalizeColor(color);
         Bitmap cached = FRAME_CACHE[c];
         if (cached != null && !cached.isRecycled()) {
@@ -163,10 +235,44 @@ public final class FrameComposer {
         c.drawBitmap(shot, m, p);
     }
 
-    /** 屏幕玻璃反光：左上对角柔光 + 顶部淡高光，裁剪在屏幕框内。 */
+    /**
+     * 取屏幕框对应的反光贴图（按像素尺寸缓存，首次生成，之后 0 渲染开销）。
+     * 贴图为预乘透明度 ARGB_8888，内容与原先直接绘制在屏幕框上的两层渐变完全一致。
+     */
+    private static synchronized Bitmap getGlare(RectF box, boolean main) {
+        Bitmap cached = main ? glareMain : glareSub;
+        int bw = Math.max(1, Math.round(box.width()));
+        int bh = Math.max(1, Math.round(box.height()));
+        if (cached != null && !cached.isRecycled()
+                && cached.getWidth() == bw && cached.getHeight() == bh) {
+            return cached;
+        }
+        try {
+            Bitmap bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            Canvas gc = new Canvas(bmp);
+            RectF local = new RectF(0f, 0f, bw, bh);
+            drawGlareRects(gc, local);
+            if (main) {
+                glareMain = bmp;
+            } else {
+                glareSub = bmp;
+            }
+            return bmp;
+        } catch (Throwable t) {
+            Log.w(TAG, "glare cache build failed", t);
+            return null;
+        }
+    }
+
+    /** 屏幕玻璃反光（直接绘制路径 / 生成缓存贴图时使用）：左上对角柔光 + 顶部淡高光，裁剪在屏幕框内。 */
     private static void drawGlare(Canvas c, RectF r) {
         c.save();
         c.clipRect(r);
+        drawGlareRects(c, r);
+        c.restore();
+    }
+
+    private static void drawGlareRects(Canvas c, RectF r) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         LinearGradient diag = new LinearGradient(
@@ -183,7 +289,5 @@ public final class FrameComposer {
                 Shader.TileMode.CLAMP);
         p.setShader(top);
         c.drawRect(r, p);
-
-        c.restore();
     }
 }

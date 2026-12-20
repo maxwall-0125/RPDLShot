@@ -27,6 +27,7 @@
     <string name="frame_only_hint">仅双屏 + 带壳时生效；失败自动回退存原图。</string>
 
     <string name="color_label">外壳颜色</string>
+    <string name="color_soon">待上线</string>
     <string name="color_hint">仅双屏 + 带壳时可选；只影响 _frame.png。</string>
     <string-array name="colors">
         <item>灰彩</item>

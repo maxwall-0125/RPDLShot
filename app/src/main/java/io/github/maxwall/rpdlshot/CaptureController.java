@@ -256,11 +256,11 @@ public final class CaptureController {
                 Log.i(TAG, "perf: bind/reuse=" + (tBind - t0) + "ms"
                         + (fresh ? " (fresh)" : " (cached)"));
 
-                // 磁贴路径：先收起通知栏 / QS 面板，留一小段收起动画间隔，避免面板被截进图里
+                // 磁贴路径：先收起通知栏 / QS 面板，再留足收起动画时间（约 300ms），避免面板被截进图里
                 if (collapseFirst) {
                     try {
                         svc.collapsePanel();
-                        Thread.sleep(160);
+                        Thread.sleep(350);
                     } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
                     }

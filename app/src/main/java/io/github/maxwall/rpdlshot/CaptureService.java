@@ -158,7 +158,7 @@ public final class CaptureService extends ICapture.Stub {
     public void collapsePanel() {
         Process p = null;
         try {
-            p = new ProcessBuilder("cmd", "statusbar", "collapse").start();
+            p = new ProcessBuilder("/system/bin/cmd", "statusbar", "collapse").start();
             final Process proc = p;
             Thread drain = new Thread(() -> {
                 try (InputStream in = proc.getInputStream();

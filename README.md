@@ -1,16 +1,11 @@
 # RPDLShot — Retroid Pocket Duo Lite 双屏一键截图
 
-**最新版本 v1.6.5（versionCode 23）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
+**最新版本 v1.6.6（versionCode 24）· [下载 APK](https://github.com/maxwall-0125/RPDLShot/releases/latest)**
 
 为 Retroid Pocket Duo Lite（Android 15，主屏 1920×1080 / 副屏 1280×960）制作的双屏截图工具。
 基于 [DDS-Shot](https://github.com/bestoko/DDS-Shot) 的 Shizuku + `screencap` 方案，参考
 [DualCap](https://github.com/Maditer/DualCap) 的悬浮交互，针对 RP Duo Lite 的双屏分辨率与
-SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设置磁贴、真机外壳带壳合成与 **外壳配色（灰彩 / 紫透 / 蓝透，黑色 / 紫色待上线）**。v1.6.0 起主界面改为浅色卡片式布局，配合三枚模式图标与像素风标题字体；v1.6.1 进一步简约化头部状态、优化悬浮球贴边吸附与透明度，并在截图成功后弹出可一键分享的气泡；v1.6.2 修复应用内更新下载完成后不安装的链路问题；v1.6.3 收窄标题栏（移除副标题、收紧上下间距），并统一加深开关与「立即截图」按钮的强调色、修复自动更新开关拨开后着色不刷新；v1.6.4 全面上调界面字号与留白、卡片选项垂直居中，标题栏右侧精简为纯文字状态 + 操作链接（无背景不截断）；v1.6.5 将黑色、紫色外壳标记为「待上线」（置灰不可选），并洗白带壳底图背景、去除底部阴影与四周白晕。
-
-<p align="center">
-  <img src="docs/screenshots/release-1.6.5.png" alt="RPDLShot v1.6.5 更新发布：黑色 / 紫色外壳待上线，当前可选灰彩 / 紫透 / 蓝透" width="760">
-</p>
-<p align="center"><i>RPDLShot v1.6.5：黑色 / 紫色外壳「待上线」，当前可选外壳配色为 灰彩 / 紫透 / 蓝透</i></p>
+SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设置磁贴、真机外壳带壳合成与 **外壳配色（灰彩 / 紫透 / 蓝透，黑色 / 紫色待上线）**。v1.6.0 起主界面改为浅色卡片式布局，配合三枚模式图标与像素风标题字体；v1.6.1 进一步简约化头部状态、优化悬浮球贴边吸附与透明度，并在截图成功后弹出可一键分享的气泡；v1.6.2 修复应用内更新下载完成后不安装的链路问题；v1.6.3 收窄标题栏（移除副标题、收紧上下间距），并统一加深开关与「立即截图」按钮的强调色、修复自动更新开关拨开后着色不刷新；v1.6.4 全面上调界面字号与留白、卡片选项垂直居中，标题栏右侧精简为纯文字状态 + 操作链接（无背景不截断）；v1.6.5 将黑色、紫色外壳标记为「待上线」（置灰不可选），并洗白带壳底图背景、去除底部阴影与四周白晕；v1.6.6 修复从下拉通知中心点击快捷磁贴截图时，通知栏尚未完全收回就被截入画面的问题（延长收起等待并改用绝对路径调用收起命令）。
 
 - 包名：`io.github.maxwall.rpdlshot`
 - minSdk 30 / targetSdk 34 / compileSdk 36
@@ -71,7 +66,7 @@ SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设
 
 ## 使用步骤
 
-1. 安装 `RPDLShot-v1.6.5-release.apk`（或 `./gradlew :app:assembleDebug` 后安装）。
+1. 安装 `RPDLShot-v1.6.6-release.apk`（或 `./gradlew :app:assembleDebug` 后安装）。
 2. 打开「RPDLShot」，标题栏状态显示「Shizuku 已运行，但本应用还未授权」时，点标题栏右侧「去授权」→「始终允许」；显示「Shizuku 未运行」时先点「启动 Shizuku」。
 3. 选择截图模式（默认上下双屏）。
 4. 任选一种方式截图：
@@ -149,10 +144,11 @@ sdk.dir=/path/to/Android/Sdk
 > **v1.6.3** 界面微调：标题栏去掉「双屏截图」副标题并收紧上下间距，单行标题让出主页面空间；修复「自动检查更新」开关拨开后轨道不刷新强调色（补着色调用）；开关开启轨道与「立即截图」按钮统一加深为深青绿，按钮由横向渐变改为纯色。
 > **v1.6.4** 界面可读性与布局优化：全界面字号整体上调一档（标题、状态、模式 / 配色选项、开关、版本号、提示文字与主按钮），行高、卡片内边距同步放宽；模式与外壳配色按钮在各自卡片内垂直居中；标题栏右侧精简为纯文字状态 + 操作文字链（无胶囊、无背景，自然宽度不截断），未就绪文案精简为「Shizuku 未运行 / 未授权」。
 > **v1.6.5** 外壳颜色中的黑色、紫色暂未上线（置灰不可选，点击在外壳颜色后提示「待上线」）；带壳底图背景洗白，去除底部阴影与四周白晕；截图链路提速与界面细节优化。
+> **v1.6.6** 修复从下拉通知中心点击「双屏截图」快捷磁贴时，通知栏 / QS 面板尚未收起完成就被截入画面的问题：收起等待由 160ms 延长到 350ms，并改用 `/system/bin/cmd statusbar collapse` 绝对路径。
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.6.5-release.apk`，
+前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.6.6-release.apk`，
 覆盖安装即可（同包名 `io.github.maxwall.rpdlshot`，自 v1.5.9 起使用固定发布签名，后续版本可直接覆盖升级；Shizuku 授权与设置均保留）。
 也可在 App 内「更新」区块点「检查更新」，由应用自动下载并安装新版本。
 

@@ -38,6 +38,15 @@ public class FloatingBallService extends Service {
     private static final int NOTIF_ID = 2001;
     private static final int MENU_NOTIF_ID = 2002;
 
+    /** 贴边停靠时的整体不透明度（很淡，不遮挡页面）。 */
+    private static final float ALPHA_DOCKED = 0.10f;
+    /** 中部停留 / 按下拖动时的整体不透明度（中等淡化，不回实色）。 */
+    private static final float ALPHA_NORMAL = 0.50f;
+    /** 判定已贴边的距离阈值（dp）。 */
+    private static final int DOCK_EDGE_DP = 16;
+    /** 松手时距边缘小于该距离才吸附到侧边（dp）；超出则留在中部。 */
+    private static final int SNAP_EDGE_DP = 48;
+
     private WindowManager wm;
     private ImageView ball;
     private WindowManager.LayoutParams ballParams;
@@ -158,6 +167,7 @@ public class FloatingBallService extends Service {
                         startY = ballParams.y;
                         moved = false;
                         longPressFired = false;
+                        ball.setAlpha(ALPHA_NORMAL);
                         cancelLongPress();
                         longPressRunnable = () -> {
                             if (!moved) {
@@ -191,13 +201,16 @@ public class FloatingBallService extends Service {
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
                         cancelLongPress();
-                        if (e.getAction() == MotionEvent.ACTION_UP) {
-                            if (moved) {
-                                savePosition();
-                            } else if (!longPressFired) {
-                                // 单击：按当前模式截图；长按已弹菜单时松手不再误触发
-                                triggerCapture(CaptureController.getMode(FloatingBallService.this));
-                            }
+                        boolean up = e.getAction() == MotionEvent.ACTION_UP;
+                        if (moved) {
+                            dockToEdge();
+                            savePosition();
+                        } else {
+                            applyDockAlpha();
+                        }
+                        if (up && !moved && !longPressFired) {
+                            // 单击：按当前模式截图；长按已弹菜单时松手不再误触发
+                            triggerCapture(CaptureController.getMode(FloatingBallService.this));
                         }
                         return true;
                 }
@@ -211,6 +224,7 @@ public class FloatingBallService extends Service {
             if (suppressBall) {
                 ball.setVisibility(View.INVISIBLE);
             }
+            applyDockAlpha();
         } catch (Exception e) {
             Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
             stopSelf();
@@ -231,6 +245,7 @@ public class FloatingBallService extends Service {
         s.handler.post(() -> {
             if (s.ball != null) {
                 s.ball.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+                if (!hidden) s.applyDockAlpha();
             }
         });
     }
@@ -254,6 +269,34 @@ public class FloatingBallService extends Service {
         if (ballParams.y < 0) ballParams.y = 0;
         if (ballParams.x > maxX) ballParams.x = maxX;
         if (ballParams.y > maxY) ballParams.y = maxY;
+    }
+
+    /** 松手后：距边缘很近才吸附到对应侧边，中部区域保留当前位置；并按贴边状态切换透明度。 */
+    private void dockToEdge() {
+        int size = ballParams.width;
+        int maxX = getResources().getDisplayMetrics().widthPixels - size;
+        int snap = dp(SNAP_EDGE_DP);
+        if (ballParams.x <= snap) {
+            ballParams.x = 0;
+        } else if (ballParams.x >= maxX - snap) {
+            ballParams.x = maxX;
+        }
+        clampPosition();
+        try {
+            wm.updateViewLayout(ball, ballParams);
+        } catch (Exception ignored) {
+        }
+        applyDockAlpha();
+    }
+
+    /** 根据当前是否贴边切换透明度：贴边 30%，中部停留 50%。 */
+    private void applyDockAlpha() {
+        if (ball == null) return;
+        int size = ballParams.width;
+        int maxX = getResources().getDisplayMetrics().widthPixels - size;
+        int edge = dp(DOCK_EDGE_DP);
+        boolean docked = ballParams.x <= edge || ballParams.x >= maxX - edge;
+        ball.setAlpha(docked ? ALPHA_DOCKED : ALPHA_NORMAL);
     }
 
     private void savePosition() {
@@ -282,18 +325,27 @@ public class FloatingBallService extends Service {
         handler.postDelayed(() -> CaptureController.capture(getApplicationContext(), mode,
                 new CaptureController.Callback() {
                     @Override
-                    public void onDone(int savedCount, String message) {
+                    public void onDone(int savedCount, String message, android.net.Uri shareUri) {
                         capturing = false;
-                        if (ball != null) ball.setVisibility(View.VISIBLE);
-                        Toast.makeText(FloatingBallService.this, message, Toast.LENGTH_SHORT).show();
+                        if (ball != null) {
+                            ball.setVisibility(View.VISIBLE);
+                            applyDockAlpha();
+                        }
+                        if (!getString(R.string.capture_success).equals(message)) {
+                            Toast.makeText(FloatingBallService.this, message, Toast.LENGTH_SHORT).show();
+                        }
                         CaptureController.notifyResult(FloatingBallService.this,
                                 getString(R.string.app_name), message);
+                        ShareBubble.show(FloatingBallService.this, shareUri);
                     }
 
                     @Override
                     public void onError(String message) {
                         capturing = false;
-                        if (ball != null) ball.setVisibility(View.VISIBLE);
+                        if (ball != null) {
+                            ball.setVisibility(View.VISIBLE);
+                            applyDockAlpha();
+                        }
                         Toast.makeText(FloatingBallService.this, message, Toast.LENGTH_LONG).show();
                         CaptureController.notifyResult(FloatingBallService.this,
                                 getString(R.string.app_name), message);

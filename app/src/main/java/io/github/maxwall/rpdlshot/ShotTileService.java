@@ -59,13 +59,16 @@ public class ShotTileService extends TileService {
                 CaptureController.getMode(this), true,
                 new CaptureController.Callback() {
                     @Override
-                    public void onDone(int savedCount, String message) {
+                    public void onDone(int savedCount, String message, android.net.Uri shareUri) {
                         working = false;
                         FloatingBallService.setBallHidden(false);
                         setTileState(Tile.STATE_INACTIVE);
-                        Toast.makeText(ShotTileService.this, message, Toast.LENGTH_SHORT).show();
+                        if (!getString(R.string.capture_success).equals(message)) {
+                            Toast.makeText(ShotTileService.this, message, Toast.LENGTH_SHORT).show();
+                        }
                         CaptureController.notifyResult(ShotTileService.this,
                                 getString(R.string.app_name), message);
+                        ShareBubble.show(ShotTileService.this, shareUri);
                     }
 
                     @Override

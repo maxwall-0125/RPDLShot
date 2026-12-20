@@ -55,6 +55,9 @@
     <string name="save_dir_hint">Saved to Pictures/RPDLShot, named _main / _sub / _frame.</string>
 
     <string name="capture_success">Captured</string>
+    <string name="share">Share</string>
+    <string name="share_title">Share screenshot</string>
+    <string name="share_failed">No app available to share</string>
     <string name="partial_main">Main screen failed</string>
     <string name="partial_sub">Sub screen failed</string>
     <string name="permission">Allow RPDLShot in Shizuku</string>

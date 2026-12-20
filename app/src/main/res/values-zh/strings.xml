@@ -55,6 +55,9 @@
     <string name="save_dir_hint">保存至 Pictures/RPDLShot，按 _main / _sub / _frame 命名。</string>
 
     <string name="capture_success">截图成功</string>
+    <string name="share">分享</string>
+    <string name="share_title">分享截图</string>
+    <string name="share_failed">没有可用于分享的应用</string>
     <string name="partial_main">主屏截图失败</string>
     <string name="partial_sub">副屏截图失败</string>
     <string name="permission">请在 Shizuku 中允许 RPDLShot</string>

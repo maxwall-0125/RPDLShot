@@ -78,7 +78,7 @@ public final class CaptureController {
     private static boolean shutterLoaded;
 
     public interface Callback {
-        void onDone(int savedCount, String message);
+        void onDone(int savedCount, String message, Uri shareUri);
 
         void onError(String message);
     }
@@ -208,6 +208,7 @@ public final class CaptureController {
             int saved = 0;
             String resultMsg = null;
             ICapture service = null;
+            Uri shareUri = null;
             try {
                 service = cachedService;
                 final boolean fresh = service == null;
@@ -286,12 +287,13 @@ public final class CaptureController {
                 boolean frameOnlyActive = frameOnly && frameAttempted;
 
                 boolean frameSaved = false;
+                Uri frameUri = null;
                 if (frameAttempted) {
                     Bitmap frameBmp = null;
                     try {
                         frameBmp = FrameComposer.compose(ctx, main, sub, frameColor);
                         if (frameBmp != null) {
-                            save(ctx, frameBmp, "R_" + stamp + "_frame");
+                            frameUri = save(ctx, frameBmp, "R_" + stamp + "_frame");
                             frameSaved = true;
                             saved++;
                         }
@@ -312,16 +314,22 @@ public final class CaptureController {
                 // 仅 frame 模式且 frame 成功 -> 跳过 _main/_sub（它们只用于内存合成，不写入相册）；
                 // 其余情况（常规三张、frame 合成失败回退、缺屏、单屏、带壳关闭）-> 照常保存成功的原图。
                 boolean skipOriginals = frameOnlyActive && frameSaved;
+                Uri mainUri = null;
+                Uri subUri = null;
                 if (!skipOriginals) {
                     if (main != null) {
-                        save(ctx, main, "R_" + stamp + "_main");
+                        mainUri = save(ctx, main, "R_" + stamp + "_main");
                         saved++;
                     }
                     if (sub != null) {
-                        save(ctx, sub, "R_" + stamp + "_sub");
+                        subUri = save(ctx, sub, "R_" + stamp + "_sub");
                         saved++;
                     }
                 }
+
+                if (frameUri != null) shareUri = frameUri;
+                else if (mainUri != null) shareUri = mainUri;
+                else shareUri = subUri;
 
                 success = saved > 0;
                 final long tEnd = System.currentTimeMillis();
@@ -345,9 +353,10 @@ public final class CaptureController {
             final int count = saved;
             final boolean ok = success;
             final String msg = resultMsg != null ? resultMsg : ctx.getString(R.string.error);
+            final Uri resultUri = shareUri;
             MAIN.post(() -> {
                 if (cb != null) {
-                    if (ok) cb.onDone(count, msg);
+                    if (ok) cb.onDone(count, msg, resultUri);
                     else cb.onError(msg);
                 }
             });
@@ -429,8 +438,8 @@ public final class CaptureController {
         return bmp;
     }
 
-    /** 通过 MediaStore 保存到 Pictures/RPDLShot，兼容 Android 10+ 分区存储。 */
-    private static void save(Context ctx, Bitmap image, String name) throws Exception {
+    /** 通过 MediaStore 保存到 Pictures/RPDLShot，兼容 Android 10+ 分区存储；返回可分享的 Uri。 */
+    private static Uri save(Context ctx, Bitmap image, String name) throws Exception {
         ContentResolver resolver = ctx.getContentResolver();
         ContentValues values = new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME, name + ".png");
@@ -451,6 +460,7 @@ public final class CaptureController {
         values.clear();
         values.put(MediaStore.Images.Media.IS_PENDING, 0);
         resolver.update(uri, values, null, null);
+        return uri;
     }
 
     /** 按下截图触发瞬间即响快门声；受“音效”开关控制。SoundPool 播放接近零延迟。 */

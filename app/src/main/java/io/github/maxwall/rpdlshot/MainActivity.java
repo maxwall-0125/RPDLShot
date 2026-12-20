@@ -61,12 +61,12 @@ public class MainActivity extends Activity {
     private static final int ACCENT_DARK    = 0xFF1F8F82;
     private static final int ACCENT_LIGHT   = 0xFF2BB3A3;
     private static final int UNCHECK_STROKE = 0xFFDDE3EA;
-    private static final int BADGE_BG       = 0xFFE7F5F1;
     private static final int STATE_OFF      = 0xFFE0564B;
     private static final int STATE_NO_PERM  = 0xFFE0A82E;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView statusView;
+    private LinearLayout statusRow;
     private Button shizukuBtn;
     private Switch ballSwitch;
     private Switch soundSwitch;
@@ -256,26 +256,34 @@ public class MainActivity extends Activity {
         header.addView(left, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        // 头部右侧：状态文字 + 操作文字链，背景透明，与标题栏统一（不做色块）
+        statusRow = new LinearLayout(this);
+        statusRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+
         statusView = new TextView(this);
         statusView.setTextSize(13);
-        statusView.setGravity(Gravity.CENTER);
-        statusView.setPadding(dp(12), dp(7), dp(12), dp(7));
-        header.addView(statusView);
-        root.addView(header);
+        statusView.setGravity(Gravity.CENTER_VERTICAL);
+        statusRow.addView(statusView);
 
-        // Shizuku 授权按钮（未就绪时通栏显示，就绪后 GONE 不占高度）
         shizukuBtn = new Button(this);
         shizukuBtn.setText(R.string.shizuku_action);
         shizukuBtn.setTextColor(ACCENT);
-        shizukuBtn.setBackground(cardStrokeBg(ACCENT));
+        shizukuBtn.setTextSize(12);
+        shizukuBtn.setGravity(Gravity.CENTER_VERTICAL);
+        shizukuBtn.setBackground(null);
         shizukuBtn.setAllCaps(false);
+        shizukuBtn.setMinWidth(0);
+        shizukuBtn.setMinHeight(0);
+        shizukuBtn.setPadding(0, 0, 0, 0);
         shizukuBtn.setOnClickListener(v -> onShizukuButton());
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
-        btnLp.leftMargin = pad;
-        btnLp.rightMargin = pad;
-        btnLp.bottomMargin = dp(6);
-        root.addView(shizukuBtn, btnLp);
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnLp.leftMargin = dp(8);
+        statusRow.addView(shizukuBtn, btnLp);
+
+        header.addView(statusRow);
+        root.addView(header);
 
         // ---------- 双栏主体 ----------
         LinearLayout body = new LinearLayout(this);
@@ -631,32 +639,20 @@ public class MainActivity extends Activity {
         if (!running) {
             statusView.setText(R.string.status_off);
             statusView.setTextColor(STATE_OFF);
-            statusView.setBackground(badgeBg(STATE_OFF));
             shizukuBtn.setText(R.string.shizuku_start);
             shizukuBtn.setVisibility(View.VISIBLE);
         } else if (!granted) {
             statusView.setText(R.string.status_no_perm);
             statusView.setTextColor(STATE_NO_PERM);
-            statusView.setBackground(badgeBg(STATE_NO_PERM));
             shizukuBtn.setText(R.string.shizuku_grant);
             shizukuBtn.setVisibility(View.VISIBLE);
         } else {
             statusView.setText(R.string.status_ready);
             statusView.setTextColor(ACCENT);
-            statusView.setBackground(badgeBg(ACCENT));
             shizukuBtn.setVisibility(View.GONE);
             // 授权就绪即后台预热截图服务，避免首次按下截图时才冷启动进程
             CaptureController.warmUp(this);
         }
-    }
-
-    /** 状态胶囊背景：浅色底 + 同色系细描边。 */
-    private GradientDrawable badgeBg(int color) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(BADGE_BG);
-        bg.setCornerRadius(dp(20));
-        bg.setStroke(dp(1), color);
-        return bg;
     }
 
     private void onShizukuButton() {
@@ -861,9 +857,12 @@ public class MainActivity extends Activity {
         handler.postDelayed(() -> CaptureController.capture(getApplicationContext(),
                 new CaptureController.Callback() {
                     @Override
-                    public void onDone(int savedCount, String message) {
+                    public void onDone(int savedCount, String message, android.net.Uri shareUri) {
                         FloatingBallService.setBallHidden(false);
-                        Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                        if (!getString(R.string.capture_success).equals(message)) {
+                            Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                        }
+                        ShareBubble.show(MainActivity.this, shareUri);
                     }
 
                     @Override

@@ -61,17 +61,28 @@ public final class CaptureService extends ICapture.Stub {
         System.exit(0);
     }
 
+    /** 安装包临时落点：/data/local/tmp 下 system_server 可读；外部私有 cache 走 fuse，system_server 无权读取。 */
+    private static final String INSTALL_TMP = "/data/local/tmp/rpdl_update.apk";
+
     /**
      * 经 Shizuku shell 进程执行 {@code pm install -r <apk>} 覆盖安装更新包。
-     * 由 UserService（shell 身份）调用；实际安装由 system_server 完成，可读应用私有目录。
+     * 外部私有 cache 目录经 fuse 挂载，system_server 打开文件会被 SELinux 拒绝；
+     * 因此先把 APK 搬到 {@link #INSTALL_TMP}，再由 pm 安装该 tmp 路径，结束后清理。
      *
-     * @return 0 安装成功；1 pm 退出码非 0；2 输出未确认 Success；-1 异常
+     * @return 0 安装成功；1 pm 退出码非 0 / 输出未确认 Success；-1 异常或搬移失败
      */
     @Override
     public int installApk(String apkPath) {
+        // 1) 搬到 system_server 可读的 /data/local/tmp
+        int cp = exec("cp", apkPath, INSTALL_TMP);
+        if (cp != 0) {
+            Log.e(TAG, "installApk copy to tmp failed, cp=" + cp + " src=" + apkPath);
+            return -1;
+        }
+
         Process p = null;
         try {
-            p = new ProcessBuilder("pm", "install", "-r", apkPath).start();
+            p = new ProcessBuilder("pm", "install", "-r", INSTALL_TMP).start();
 
             StringBuilder outBuf = new StringBuilder();
             StringBuilder errBuf = new StringBuilder();
@@ -85,7 +96,7 @@ public final class CaptureService extends ICapture.Stub {
             boolean finished = p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS);
             if (!finished) {
                 p.destroy();
-                Log.e(TAG, "pm install timeout: " + apkPath);
+                Log.e(TAG, "pm install timeout: " + INSTALL_TMP);
                 return -1;
             }
             int code = p.exitValue();
@@ -103,7 +114,39 @@ public final class CaptureService extends ICapture.Stub {
             Log.e(TAG, "installApk failed: " + apkPath, e);
             return -1;
         } finally {
+            exec("rm", "-f", INSTALL_TMP);
             if (p != null) p.destroy();
+        }
+    }
+
+    /** 同步执行一条 shell 命令并返回退出码；排空输出避免管道阻塞。失败返回 -1。 */
+    private int exec(String... cmd) {
+        Process q = null;
+        try {
+            q = new ProcessBuilder(cmd).start();
+            final InputStream in = q.getInputStream();
+            final InputStream err = q.getErrorStream();
+            Thread drain = new Thread(() -> {
+                try (InputStream i = in; InputStream e = err) {
+                    byte[] b = new byte[512];
+                    while (i.read(b) != -1) { /* 排空 */ }
+                    while (e.read(b) != -1) { /* 排空 */ }
+                } catch (IOException ignored) {
+                }
+            });
+            drain.setDaemon(true);
+            drain.start();
+            boolean finished = q.waitFor(15, java.util.concurrent.TimeUnit.SECONDS);
+            if (!finished) {
+                q.destroy();
+                return -1;
+            }
+            return q.exitValue();
+        } catch (Exception e) {
+            Log.e(TAG, "exec failed: " + String.join(" ", cmd), e);
+            return -1;
+        } finally {
+            if (q != null) q.destroy();
         }
     }
 

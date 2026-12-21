@@ -143,7 +143,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        android.util.Log.i("RPDLShot", "internal=" + BuildStamp.CODE + " / " + BuildStamp.NOTE);
         Shizuku.addRequestPermissionResultListener(permListener);
 
         // 桌面快捷方式：rpdl://capture
@@ -471,9 +470,8 @@ public class MainActivity extends Activity {
         TextView versionView = new TextView(this);
         versionView.setTextSize(14);
         versionView.setTextColor(TEXT_SUB);
-        // 版本号后附带内部改动代码（见 BuildStamp），便于确认装机包对应哪次改动、出问题回退
         versionView.setText(getString(R.string.update_version_label,
-                BuildConfig.VERSION_NAME) + " · " + BuildStamp.CODE);
+                BuildConfig.VERSION_NAME));
         updRow.addView(versionView, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 

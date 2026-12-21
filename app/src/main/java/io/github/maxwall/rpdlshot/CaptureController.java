@@ -177,13 +177,12 @@ public final class CaptureController {
     }
 
     /**
-     * 当前外壳配色 index（未设置或越界时回退 0=灰彩；旧版冰蓝/透紫已下线，读到也兜底为 0）。
-     * 黑色(1) / 紫色(2) 暂未上线、界面不可选：即便旧设置里存着也统一回退 0=灰彩，
-     * 保证截图合成不会用到这两色。
+     * 当前外壳配色 index（未设置或越界时回退 0=灰彩）。
+     * 五种颜色（灰彩/黑色/紫色/紫透/蓝透）均已上线可选。
      */
     public static int getColor(Context ctx) {
         int c = ctx.getSharedPreferences(PREFS, 0).getInt(KEY_COLOR, 0);
-        if (c < 0 || c > 4 || c == 1 || c == 2) {
+        if (c < 0 || c > 4) {
             return 0;
         }
         return c;

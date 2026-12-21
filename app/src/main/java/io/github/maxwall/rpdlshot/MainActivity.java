@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
     private RadioGroup modeRow;
     private RadioGroup colorGroup;
     private TextView colorSoonView;
-    /** 当前生效的外壳颜色（灰彩/紫透/蓝透）；黑/紫暂未上线不参与选中。 */
+    /** 当前生效的外壳颜色（五种颜色均可选）。 */
     private int activeColor = 0;
     /** “待上线”提示自动隐藏。 */
     private final Runnable hideColorSoon = () -> {
@@ -119,8 +119,8 @@ public class MainActivity extends Activity {
             {0xFFA99BB7, 0xFF7E6F8C, 0xFF675977}, // 3 紫透
             {0xFFDCEEF0, 0xFFB4CDD2, 0xFF9DBFC6}  // 4 蓝透
     };
-    /** 暂未上线的颜色（黑/紫）：置灰不可选，点击只在“外壳颜色”后提示“待上线”。 */
-    private static final boolean[] COLOR_COMING_SOON = {false, true, true, false, false};
+    /** 暂未上线的颜色（置 true 则置灰不可选，点击只在“外壳颜色”后提示“待上线”）；当前五种颜色均已上线。 */
+    private static final boolean[] COLOR_COMING_SOON = {false, false, false, false, false};
 
     private boolean pendingCapture = false;
     private boolean resumed = false;
@@ -143,6 +143,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        android.util.Log.i("RPDLShot", "internal=" + BuildStamp.CODE + " / " + BuildStamp.NOTE);
         Shizuku.addRequestPermissionResultListener(permListener);
 
         // 桌面快捷方式：rpdl://capture
@@ -410,7 +411,7 @@ public class MainActivity extends Activity {
                 return;
             }
             if (COLOR_COMING_SOON[id]) {
-                // 黑/紫暂未上线：不保存、不选中，恢复原选中项并在标题后提示“待上线”
+                // 未上线颜色：不保存、不选中，恢复原选中项并在标题后提示“待上线”
                 showColorSoon();
                 final int keep = activeColor;
                 colorGroup.post(() -> {
@@ -470,8 +471,9 @@ public class MainActivity extends Activity {
         TextView versionView = new TextView(this);
         versionView.setTextSize(14);
         versionView.setTextColor(TEXT_SUB);
+        // 版本号后附带内部改动代码（见 BuildStamp），便于确认装机包对应哪次改动、出问题回退
         versionView.setText(getString(R.string.update_version_label,
-                BuildConfig.VERSION_NAME));
+                BuildConfig.VERSION_NAME) + " · " + BuildStamp.CODE);
         updRow.addView(versionView, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 

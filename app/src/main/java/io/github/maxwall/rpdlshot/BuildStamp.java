@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261221-04";
+    static final String CODE = "20261221-05";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "黑色外壳 v27 与紫色外壳重制 v10 接入，黑色/紫色外壳开放可选（紫色资产替换为实色重制版）";
+    static final String NOTE = "灰彩外壳左十字键与左右摇杆由黑色改为暗灰色";
 
     private BuildStamp() {
     }

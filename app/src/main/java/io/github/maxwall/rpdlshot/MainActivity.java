@@ -952,7 +952,7 @@ public class MainActivity extends Activity {
                         FloatingBallService.setBallHidden(false);
                         Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                     }
-                }), 300);
+                }), 150);
     }
 
     // ==================== 应用内更新 ====================

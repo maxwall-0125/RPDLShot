@@ -73,8 +73,8 @@ public final class CaptureController {
     /** 读取 raw 像素用的 direct buffer，按线程复用（避免每次分配 8MB 且满足 copyPixelsFromBuffer 的 direct 要求）。 */
     private static final ThreadLocal<ByteBuffer> PIXEL_BUFFER = new ThreadLocal<>();
 
-    /** FastPng 压缩参数：zlib 等级 3 与等级 1 耗时接近、体积更接近 Skia 默认；不做行滤波最省时。 */
-    private static final int PNG_LEVEL = 3;
+    /** FastPng 压缩参数：等级 1 最快；不做行滤波最省时（code-20261222-02 提速）。 */
+    private static final int PNG_LEVEL = 1;
 
     /** 常驻复用的 Shizuku UserService 连接：截图后不解绑，省去每次 fork :capture 进程、握手与 dumpsys 的固定开销。 */
     private static volatile ICapture cachedService;
@@ -351,8 +351,8 @@ public final class CaptureController {
                     try {
                         frameBmp = FrameComposer.compose(ctx, main, sub, frameColor, preparedFrame);
                         if (frameBmp != null) {
-                            // 带壳底图可能带透明圆角/半透明外壳，不能按全不透明处理（FastPng 会按需做预乘还原）
-                            frameUri = save(ctx, frameBmp, "R_" + stamp + "_frame", false);
+                            // 五种底图资产均为无 alpha 的 RGB，合成结果为全不透明，按 RGB 直写（省去 940 万像素 alpha 检查）
+                            frameUri = save(ctx, frameBmp, "R_" + stamp + "_frame", true);
                             frameSaved = true;
                         }
                     } catch (Throwable t) {

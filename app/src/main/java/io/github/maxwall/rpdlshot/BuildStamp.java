@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261222-01";
+    static final String CODE = "20261222-03";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "带壳底图整体放大至 2768×3408，两块屏幕接近原始分辨率贴入";
+    static final String NOTE = "截图提速：PNG RGB 直写 + 多线程打包 + 复用像素缓冲 + zlib L1；App 内一键截图退后台等待 300→150ms";
 
     private BuildStamp() {
     }

@@ -5,6 +5,11 @@ import android.graphics.Bitmap;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 
@@ -13,6 +18,12 @@ import java.util.zip.Deflater;
  * 截图是 RGBA_8888 原始像素，直接取像素字节 → 行滤波（可选）→ java.util.zip.Deflater 压缩 → 写 PNG 块。
  * 相比 Bitmap.compress(PNG, 100)（Skia 固定较慢的压缩策略，单张 1080p 约 250-420ms），
  * 这里可以选更快的 zlib 等级与更轻的行滤波，把 PNG 编码耗时压下来；输出仍是标准无损 PNG。
+ *
+ * 提速要点（code-20261222-03）：
+ *  - 全不透明的图（原始截图、五种带壳底图均为 RGB 无透明）写 PNG 颜色类型 2（RGB，每像素 3 字节），
+ *    待压缩数据少 25%，输出像素与 RGBA 完全一致；
+ *  - 像素与原始行缓冲按线程复用，避免每次截图分配 40~75MB 大数组触发 GC；
+ *  - 2K 带壳大图（约 940 万像素）的 RGBA→RGB 打包按行切分多线程并行，压缩前准备耗时约减半。
  */
 final class FastPng {
 
@@ -26,6 +37,23 @@ final class FastPng {
     private static final byte[] IDAT = {'I', 'D', 'A', 'T'};
     private static final byte[] IEND = {'I', 'E', 'N', 'D'};
     private static final byte[] IHDR = {'I', 'H', 'D', 'R'};
+
+    /** 按线程复用的大缓冲区：各编码线程（带壳 / 原图主屏 / 原图副屏）互不干扰。 */
+    private static final ThreadLocal<byte[]> PIXELS = new ThreadLocal<>();
+    private static final ThreadLocal<byte[]> RAW = new ThreadLocal<>();
+
+    /** 2K 大图 RGB 打包线程池（守护线程，仅用于超大图，按行写互不重叠）。 */
+    private static final int PACK_THREADS = Math.max(1, Math.min(4,
+            Runtime.getRuntime().availableProcessors() - 1));
+    private static final ExecutorService PACKERS = PACK_THREADS > 1
+            ? Executors.newFixedThreadPool(PACK_THREADS, r -> {
+                Thread t = new Thread(r, "rpdl-png-pack");
+                t.setDaemon(true);
+                return t;
+            })
+            : null;
+    /** 超过该像素数才启用并行打包（主屏 1920×1080、副屏 1280×960 单线程更快）。 */
+    private static final long PARALLEL_PACK_MIN_PIXELS = 6_000_000L;
 
     private FastPng() {
     }
@@ -41,25 +69,43 @@ final class FastPng {
     }
 
     /**
-     * @param opaque true 表示位图所有像素 alpha 均为 255（原始截图），跳过预乘还原；
-     *               false 时检查并用非预乘值写 PNG（如带透明圆角的带壳合成图），保证 PNG 语义正确。
+     * @param opaque true 表示位图所有像素 alpha 均为 255（原始截图 / 无透明底图的带壳图），跳过 alpha 检查与
+     *               预乘还原直接按 RGB 写；false 时自动检查：全不透明同样走 RGB 快路径，否则按非预乘 RGBA 写。
      */
     static void write(Bitmap bmp, OutputStream out, int level, int filter, boolean opaque)
             throws IOException {
         final int w = bmp.getWidth();
         final int h = bmp.getHeight();
         if (w <= 0 || h <= 0) throw new IOException("bad bitmap " + w + "x" + h);
-        final int rowBytes = w * 4;
-        final int stride = rowBytes + 1;
+        final int rgbaRow = w * 4;
+        final int rgbaSize = rgbaRow * h;
 
         // 取原始像素：ARGB_8888 在本机内存布局为 RGBA（预乘 alpha），与 PNG 颜色类型 6（RGBA）一致
-        final byte[] pixels = new byte[rowBytes * h];
-        bmp.copyPixelsToBuffer(ByteBuffer.wrap(pixels));
-        if (!opaque) {
-            unpremultiply(pixels);
+        final byte[] pixels = buffer(PIXELS, rgbaSize);
+        bmp.copyPixelsToBuffer(ByteBuffer.wrap(pixels, 0, rgbaSize));
+
+        boolean allOpaque = opaque;
+        if (!allOpaque && filter == FILTER_NONE) {
+            allOpaque = true;
+            for (int p = 3; p < rgbaSize; p += 4) {
+                if (pixels[p] != (byte) 255) {
+                    allOpaque = false;
+                    break;
+                }
+            }
+        }
+        if (allOpaque && filter == FILTER_NONE) {
+            writeRgb(pixels, out, w, h, level);
+            return;
         }
 
-        final byte[] raw = new byte[stride * h];
+        if (!opaque) {
+            unpremultiply(pixels, rgbaSize);
+        }
+
+        final int rowBytes = rgbaRow;
+        final int stride = rowBytes + 1;
+        final byte[] raw = buffer(RAW, stride * h);
         switch (filter) {
             case FILTER_SUB:
                 filterSub(pixels, raw, h, rowBytes);
@@ -74,15 +120,70 @@ final class FastPng {
                 filterNone(pixels, raw, h, rowBytes);
                 break;
         }
+        writePng(raw, out, w, h, level, 6);
+    }
 
+    /** RGBA 字节流 → RGB 行（每行前置 filter=0）→ PNG 颜色类型 2。大图多线程按行打包。 */
+    private static void writeRgb(byte[] pixels, OutputStream out, int w, int h, int level)
+            throws IOException {
+        final int rgbRow = w * 3;
+        final int stride = rgbRow + 1;
+        final byte[] raw = buffer(RAW, stride * h);
+        if (PACKERS != null && (long) w * h >= PARALLEL_PACK_MIN_PIXELS) {
+            final int parts = PACK_THREADS;
+            List<Future<?>> futures = new ArrayList<>(parts);
+            for (int i = 0; i < parts; i++) {
+                final int y0 = (int) ((long) h * i / parts);
+                final int y1 = (int) ((long) h * (i + 1) / parts);
+                futures.add(PACKERS.submit(() -> packRows(pixels, raw, w, y0, y1)));
+            }
+            boolean ok = true;
+            for (Future<?> f : futures) {
+                try {
+                    f.get();
+                } catch (Exception e) {
+                    ok = false;
+                    if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                }
+            }
+            if (!ok) {
+                packRows(pixels, raw, w, 0, h);
+            }
+        } else {
+            packRows(pixels, raw, w, 0, h);
+        }
+        writePng(raw, out, w, h, level, 2);
+    }
+
+    /** 把 [y0, y1) 行的 RGBA 打包为 RGB（每行开头补 filter=0 字节）；各行写入位置互不重叠。 */
+    private static void packRows(byte[] pixels, byte[] raw, int w, int y0, int y1) {
+        final int rgbaRow = w * 4;
+        final int stride = w * 3 + 1;
+        for (int y = y0, src = y0 * rgbaRow, dst = y0 * stride; y < y1; y++, src += rgbaRow, dst += stride) {
+            raw[dst] = FILTER_NONE;
+            int p = src;
+            int q = dst + 1;
+            final int end = src + rgbaRow;
+            while (p < end) {
+                raw[q] = pixels[p];
+                raw[q + 1] = pixels[p + 1];
+                raw[q + 2] = pixels[p + 2];
+                p += 4;
+                q += 3;
+            }
+        }
+    }
+
+    private static void writePng(byte[] raw, OutputStream out, int w, int h, int level, int colorType)
+            throws IOException {
         out.write(SIG);
-        writeIhdr(out, w, h);
+        writeIhdr(out, w, h, colorType);
 
         final Deflater def = new Deflater(level);
         try {
             def.setInput(raw);
             def.finish();
-            final byte[] zbuf = new byte[64 * 1024];
+            final byte[] zbuf = new byte[128 * 1024];
             final CRC32 crc = new CRC32();
             for (;;) {
                 final int n = def.deflate(zbuf, 0, zbuf.length, Deflater.NO_FLUSH);
@@ -95,9 +196,17 @@ final class FastPng {
         writeChunk(out, IEND, null, 0, null);
     }
 
+    private static byte[] buffer(ThreadLocal<byte[]> tl, int size) {
+        byte[] b = tl.get();
+        if (b == null || b.length < size) {
+            b = new byte[size];
+            tl.set(b);
+        }
+        return b;
+    }
+
     /** 把预乘 alpha 的像素还原为非预乘（PNG 存储要求）；全不透明的像素不受影响。 */
-    private static void unpremultiply(byte[] px) {
-        final int n = px.length;
+    private static void unpremultiply(byte[] px, int n) {
         for (int p = 0; p < n; p += 4) {
             final int a = px[p + 3] & 0xff;
             if (a == 255) continue;
@@ -199,12 +308,12 @@ final class FastPng {
         }
     }
 
-    private static void writeIhdr(OutputStream out, int w, int h) throws IOException {
+    private static void writeIhdr(OutputStream out, int w, int h, int colorType) throws IOException {
         final byte[] b = new byte[13];
         putInt(b, 0, w);
         putInt(b, 4, h);
-        b[8] = 8;  // bit depth
-        b[9] = 6;  // color type: RGBA
+        b[8] = 8;           // bit depth
+        b[9] = (byte) colorType; // 2 = RGB, 6 = RGBA
         b[10] = 0; // compression
         b[11] = 0; // filter method
         b[12] = 0; // interlace

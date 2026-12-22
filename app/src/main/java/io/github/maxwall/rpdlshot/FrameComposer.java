@@ -54,13 +54,13 @@ public final class FrameComposer {
     private static Bitmap glareMain;
     private static Bitmap glareSub;
 
-    /** 标定基准尺寸（离线底图的像素尺寸）。 */
-    private static final float BASE_W = 1384f;
-    private static final float BASE_H = 1704f;
+    /** 标定基准尺寸（离线底图的像素尺寸；v1.6.7 起底图放大到 2x，带壳图更清晰）。 */
+    private static final float BASE_W = 2768f;
+    private static final float BASE_H = 3408f;
 
-    /** 基准像素屏幕框 [left, top, right, bottom]：主屏 (207,185)-(1176,753)，副屏 (360,977)-(1025,1499)。 */
-    private static final float[] MAIN_BOX = {207f, 185f, 1176f, 753f};
-    private static final float[] SUB_BOX = {360f, 977f, 1025f, 1499f};
+    /** 基准像素屏幕框 [left, top, right, bottom]（对应 2768x3408 底图）：主屏 (414,370)-(2352,1506)，副屏 (720,1954)-(2050,2998)。 */
+    private static final float[] MAIN_BOX = {414f, 370f, 2352f, 1506f};
+    private static final float[] SUB_BOX = {720f, 1954f, 2050f, 2998f};
 
     private FrameComposer() {
     }

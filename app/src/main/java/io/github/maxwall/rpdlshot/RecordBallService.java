@@ -29,10 +29,10 @@ import android.widget.Toast;
 import androidx.core.content.ContextCompat;
 
 /**
- * code-20261223-34：独立录屏悬浮胶囊（30dp 高 × 76dp 宽，紧凑包住红点与录屏时间）。
+ * code-20261223-35：独立录屏悬浮胶囊（30dp 高 × 76dp 宽，紧凑包住红点与录屏时间）。
  *
  * 由主界面左上角 rpdlshot 标题点击显示/隐藏，高度/吸附规则与原截图悬浮球一致；
- * 透明度进一步降低（贴边 6% / 中部 30%），长条布局把录屏时间放大显示。
+ * 去掉青绿色外描边，提高可读性：贴边 85% / 中部 95% 不透明度，深色底 + 白字。
  * 空闲：红点 + REC；录制中：红点 + mm:ss 计时；停止合成中：环形进度 + 合成百分比。
  * 单击开始/停止带壳录屏；拖动后松手贴边吸附并持久化位置。
  * 悬浮窗不加 FLAG_SECURE：本机实测 FLAG_SECURE 悬浮窗会被 screenrecord 录成黑色矩形，
@@ -48,8 +48,8 @@ public class RecordBallService extends Service {
 
     private static final int HEIGHT_DP = 30;
     private static final int WIDTH_DP = 76;
-    private static final float ALPHA_DOCKED = 0.06f;
-    private static final float ALPHA_NORMAL = 0.30f;
+    private static final float ALPHA_DOCKED = 0.85f;
+    private static final float ALPHA_NORMAL = 0.95f;
     private static final int DOCK_EDGE_DP = 16;
     private static final int SNAP_EDGE_DP = 48;
 
@@ -152,6 +152,8 @@ public class RecordBallService extends Service {
     // ---------------- 悬浮球 ----------------
 
     private void addBall() {
+        int prevX = ballParams != null ? ballParams.x : -1;
+        int prevY = ballParams != null ? ballParams.y : -1;
         int w = dp(WIDTH_DP);
         int h = dp(HEIGHT_DP);
         ball = new RecordBallView(this);
@@ -169,15 +171,22 @@ public class RecordBallService extends Service {
         if (!prefs.getBoolean("rec_ball_capsule_v2", false)) {
             prefs.edit().remove(KEY_X).remove(KEY_Y).putBoolean("rec_ball_capsule_v2", true).apply();
         }
-        int savedX = prefs.getInt(KEY_X, -1);
-        int savedY = prefs.getInt(KEY_Y, -1);
-        if (savedX >= 0 && savedY >= 0) {
-            ballParams.x = savedX;
-            ballParams.y = savedY;
+        if (prevX >= 0 && prevY >= 0) {
+            ballParams.x = prevX;
+            ballParams.y = prevY;
+            ballParams.alpha = 1f;
         } else {
-            // 默认贴左侧、垂直约 40% 处，与左上角标题入口方向呼应
-            ballParams.x = 0;
-            ballParams.y = getResources().getDisplayMetrics().heightPixels * 2 / 5;
+            int savedX = prefs.getInt(KEY_X, -1);
+            int savedY = prefs.getInt(KEY_Y, -1);
+            if (savedX >= 0 && savedY >= 0) {
+                ballParams.x = savedX;
+                ballParams.y = savedY;
+            } else {
+                // 默认贴左侧、垂直约 40% 处，与左上角标题入口方向呼应
+                ballParams.x = 0;
+                ballParams.y = getResources().getDisplayMetrics().heightPixels * 2 / 5;
+            }
+            ballParams.alpha = ALPHA_NORMAL;
         }
         clampPosition(); // 兜底：避免旧保存坐标超出当前屏幕
 
@@ -189,7 +198,11 @@ public class RecordBallService extends Service {
                     startX = ballParams.x;
                     startY = ballParams.y;
                     moved = false;
-                    ball.setAlpha(ALPHA_NORMAL);
+                    ballParams.alpha = ALPHA_NORMAL;
+                    try {
+                        wm.updateViewLayout(ball, ballParams);
+                    } catch (Exception ignored) {
+                    }
                     return true;
 
                 case MotionEvent.ACTION_MOVE: {
@@ -277,7 +290,7 @@ public class RecordBallService extends Service {
         applyDockAlpha();
     }
 
-    /** 与原截图悬浮球一致的贴边吸附规则，透明度进一步降低：贴边 6%，中部 30%。 */
+    /** 与原截图悬浮球一致的贴边吸附规则；贴边 85% / 中部 95% 不透明度，保证录屏时间清晰可读。 */
     private void applyDockAlpha() {
         if (ball == null) {
             return;
@@ -286,7 +299,11 @@ public class RecordBallService extends Service {
         int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - w);
         int edge = dp(DOCK_EDGE_DP);
         boolean docked = ballParams.x <= edge || ballParams.x >= maxX - edge;
-        ball.setAlpha(docked ? ALPHA_DOCKED : ALPHA_NORMAL);
+        ballParams.alpha = docked ? ALPHA_DOCKED : ALPHA_NORMAL;
+        try {
+            wm.updateViewLayout(ball, ballParams);
+        } catch (Exception ignored) {
+        }
     }
 
     private void savePosition() {
@@ -340,7 +357,8 @@ public class RecordBallService extends Service {
         if (RecordingService.isSaving()) {
             ball.setState(RecordBallView.STATE_SAVING, 0, RecordingService.getSavingProgress());
         } else if (RecordingService.isRecordingStarted()) {
-            ball.setState(RecordBallView.STATE_RECORDING, RecordingService.getElapsedMs(), 0);
+            long ms = (RecordingService.getElapsedMs() / 1000L) * 1000L;
+            ball.setState(RecordBallView.STATE_RECORDING, ms, 0);
         } else {
             ball.setState(RecordBallView.STATE_PREPARING, 0, 0);
         }
@@ -396,7 +414,6 @@ public class RecordBallService extends Service {
         static final int STATE_PREPARING = 3;
 
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -410,14 +427,11 @@ public class RecordBallService extends Service {
             super(ctx);
             setWillNotDraw(false);
             d = ctx.getResources().getDisplayMetrics().density;
-            fill.setColor(0xCC132234);
+            fill.setColor(0xFF132234);
             fill.setStyle(Paint.Style.FILL);
-            stroke.setColor(0x666BE4CA);
-            stroke.setStyle(Paint.Style.STROKE);
-            stroke.setStrokeWidth(dp(0.8f));
             dot.setColor(0xFFE0564B);
             dot.setStyle(Paint.Style.FILL);
-            ring.setColor(0xFF6BE4CA);
+            ring.setColor(0xFFF2F7FA);
             ring.setStyle(Paint.Style.STROKE);
             ring.setStrokeWidth(dp(1.5f));
             ring.setStrokeCap(Paint.Cap.ROUND);
@@ -442,6 +456,8 @@ public class RecordBallService extends Service {
 
         @Override
         protected void onDraw(Canvas c) {
+            // 透明悬浮窗不会自动清屏；先清空上一帧，避免 REC/计时文字切换时留下残影（如 REC+20）
+            c.drawColor(0x00000000, android.graphics.PorterDuff.Mode.CLEAR);
             float w = getWidth();
             float h = getHeight();
             float cy = h / 2f;
@@ -449,7 +465,6 @@ public class RecordBallService extends Service {
             android.graphics.RectF box = new android.graphics.RectF(
                     dp(0.5f), dp(0.5f), w - dp(0.5f), h - dp(0.5f));
             c.drawRoundRect(box, r, r, fill);
-            c.drawRoundRect(box, r, r, stroke);
 
             if (state == STATE_SAVING) {
                 float ringCx = dp(11.5f);

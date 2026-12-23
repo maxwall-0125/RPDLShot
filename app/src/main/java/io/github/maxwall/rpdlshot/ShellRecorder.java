@@ -21,16 +21,16 @@ import java.io.IOException;
  *   循环 screencap -p -d 保存 PNG 序列（8fps，约 50ms/帧），避免占用第二路录屏编码器，
  *   也避免两路 screenrecord 互相污染。
  * 停止阶段：把副屏 PNG 序列按时间戳编码成 1280×960 10fps 的 sub.mp4，与主屏时间轴对齐；
- *   再交给 DualScreenCompositor 解码两路原始视频、套当前外壳模板逐帧合成，输出 2576×3172 H.264 30fps MP4。
+ *   再交给 DualScreenCompositor 解码两路原始视频、套当前外壳模板逐帧合成，输出低清低码率 H.264 30fps MP4（code-35）。
  * 无音轨，最长 5 分钟。
  */
 final class ShellRecorder {
 
     private static final String TAG = "RPDLShot";
 
-    /** 视频输出尺寸：2768×3408 超出本机 H.264 硬件编码上限（4096×2160 面积/块率），改用同比例最大安全规格 2576×3172。 */
-    static final int OUT_W = 2576;
-    static final int OUT_H = 3172;
+    /** code-20261223-35：回退最初的 1384×1704 低清规格，优先保证掌机端流畅播放与快速合成。 */
+    static final int OUT_W = 1384;
+    static final int OUT_H = 1704;
     /** 原始主屏硬录码率（只影响 /data/local/tmp 临时 raw，不影响最终带壳文件）。 */
     private static final int BITRATE_MAIN = 12_000_000;
     /** 副屏截帧帧率：越低越不影响游戏帧率；保存时按 10fps 时间轴编码并保持画面。 */

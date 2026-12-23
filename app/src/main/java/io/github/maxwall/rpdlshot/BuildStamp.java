@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261223-34";
+    static final String CODE = "20261223-35";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "修复录屏合成慢与画面卡顿：硬解改用只含 mime/宽高/csd 的精简 MediaFormat 尝试，避免 QC2 完整元数据导致 coded.size err -22；录屏胶囊收紧到 76×30dp，只包住红点与计时文字并重置旧尺寸坐标；其余沿用 code-33";
+    static final String NOTE = "录屏回退低清低码率规格（1384×1704、30fps、6Mbps）以保证流畅解码与快速合成；录屏胶囊去掉青绿色外描边，贴边/非贴边不透明度提高到85%/95%并加深底色；其余沿用 code-34";
 
     private BuildStamp() {
     }

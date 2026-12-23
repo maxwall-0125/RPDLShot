@@ -34,7 +34,7 @@ import java.nio.FloatBuffer;
  * 带壳双屏录屏“停止后合成”器（code-20261223-29）。
  *
  * 输入：停止录屏后留下的主屏/副屏原始 screenrecord MP4（1920×1080、1280×960，30fps）。
- * 输出：2576×3172（本机硬件编码上限内、贴近原画 2768×3408 的同比例最大规格）、H.264、30fps 的带壳合成 MP4（写入 RecordingService 预先创建的 MediaStore PFD）。
+ * 输出：1384×1704（code-35 低清流畅规格）、H.264、30fps、6Mbps 的带壳合成 MP4（写入 RecordingService 预先创建的 MediaStore PFD）。
  *
  * 管线（全部在后台线程）：
  *   主/副屏 MediaExtractor + MediaCodec 硬件解码 → 各自 SurfaceTexture(OES 纹理)
@@ -50,7 +50,7 @@ final class DualScreenCompositor {
     static final int OUT_W = ShellRecorder.OUT_W;
     static final int OUT_H = ShellRecorder.OUT_H;
     static final int OUT_FPS = 30;
-    static final int OUT_BITRATE = 20_000_000;
+    static final int OUT_BITRATE = 6_000_000;
     private static final int EGL_RECORDABLE_ANDROID = 0x3142;
     private static final long NO_FRAME = Long.MIN_VALUE;
 

@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261223-25";
+    static final String CODE = "20261223-26";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "桌面图标改为 108dp 自适应分层图标";
+    static final String NOTE = "桌面图标背景色由 #132234 提亮为 #2A4664";
 
     private BuildStamp() {
     }

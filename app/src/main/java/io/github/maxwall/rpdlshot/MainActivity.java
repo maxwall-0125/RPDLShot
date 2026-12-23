@@ -1184,24 +1184,35 @@ public class MainActivity extends Activity {
         return bg;
     }
 
-    /** 同步录屏按钮与截图按钮状态（录制中禁用截图并显示计时）。 */
+    /** 同步录屏按钮与截图按钮状态（录制中显示计时，停止后合成中显示进度且不可点击）。 */
     private void syncRecordUi() {
         if (recordBtn == null || captureBtn == null) return;
         boolean active = RecordingService.isActive();
         if (active) {
-            recordBtn.setText(RecordingService.isRecordingStarted()
-                    ? getString(R.string.record_stop_timer,
-                    formatDuration(RecordingService.getElapsedMs()))
-                    : getString(R.string.record_preparing_btn));
-            recordBtn.setTextColor(Color.WHITE);
-            recordBtn.setBackground(recordButtonBg(true));
-            recordBtn.setEnabled(true);
             captureBtn.setEnabled(false);
             captureBtn.setAlpha(0.45f);
+            if (RecordingService.isSaving()) {
+                recordBtn.setText(getString(R.string.record_compositing_btn,
+                        RecordingService.getSavingProgress()));
+                recordBtn.setTextColor(ACCENT_DARK);
+                recordBtn.setBackground(recordButtonBg(false));
+                recordBtn.setAlpha(0.65f);
+                recordBtn.setEnabled(false);
+            } else {
+                recordBtn.setText(RecordingService.isRecordingStarted()
+                        ? getString(R.string.record_stop_timer,
+                        formatDuration(RecordingService.getElapsedMs()))
+                        : getString(R.string.record_preparing_btn));
+                recordBtn.setTextColor(Color.WHITE);
+                recordBtn.setBackground(recordButtonBg(true));
+                recordBtn.setAlpha(1f);
+                recordBtn.setEnabled(true);
+            }
         } else {
             recordBtn.setText(R.string.record_now);
             recordBtn.setTextColor(ACCENT_DARK);
             recordBtn.setBackground(recordButtonBg(false));
+            recordBtn.setAlpha(1f);
             recordBtn.setEnabled(true);
             captureBtn.setEnabled(true);
             captureBtn.setAlpha(1f);
@@ -1216,6 +1227,7 @@ public class MainActivity extends Activity {
     /** 底部“带壳录屏/停止录屏”按钮：开始前检查 Shizuku，录制中则请求停止。 */
     private void onRecordButton() {
         if (RecordingService.isActive()) {
+            if (RecordingService.isSaving()) return; // 合成中不可取消
             RecordingService.stop(this);
             return;
         }

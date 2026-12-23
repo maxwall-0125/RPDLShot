@@ -3,7 +3,6 @@ package io.github.maxwall.rpdlshot;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
@@ -11,27 +10,29 @@ import android.provider.MediaStore;
 import android.util.Log;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 
 /**
- * 带壳上下屏录屏核心循环（code-20261223-28 第一版）。
+ * 带壳上下屏录屏核心（code-20261223-29：双屏硬录 + 停止后合成）。
  *
- * 每帧：并行经 Shizuku 抓主/副屏 raw 帧 → 复用 Bitmap 装入像素 → 合成到当前外壳模板（1384×1704）
- * → 交给 VideoEncoder 以 H.264 写入 MP4。无音轨，目标 12fps，最长 5 分钟。
+ * 录屏阶段：不再每次抓屏/合成/编码，只经 Shizuku 拉起两路系统原生 screenrecord
+ *   （主屏 1920×1080、副屏 1280×960，各自硬编 30fps），App 进程只做计时，
+ *   尽量不影响游戏帧率。
+ * 停止阶段：向 screenrecord 发 SIGINT 等它们写好 MP4；再交给 DualScreenCompositor
+ *   解码两路原始视频、套当前外壳模板逐帧合成，输出 1384×1704 H.264 30fps MP4。
+ * 无音轨，最长 5 分钟。
  */
 final class ShellRecorder {
 
     private static final String TAG = "RPDLShot";
 
-    /** 视频输出尺寸：带壳底图 2768×3408 的 1/2，兼顾清晰度与掌机编码/合成性能。 */
+    /** 视频输出尺寸：带壳底图 2768×3408 的 1/2，兼顾清晰度与合成/编码性能。 */
     static final int OUT_W = 1384;
     static final int OUT_H = 1704;
-    static final int TARGET_FPS = 12;
-    static final int BITRATE = 6_000_000;
+    /** 原始双屏硬录码率（只影响 /data/local/tmp 临时 raw，不影响最终带壳文件）。 */
+    private static final int BITRATE_MAIN = 12_000_000;
+    private static final int BITRATE_SUB = 8_000_000;
+    /** screenrecord 自身保护上限；应用在 5 分钟时主动停止。 */
+    private static final int RECORD_TIME_LIMIT_SEC = 305;
     static final long MAX_DURATION_MS = 5 * 60 * 1000L;
 
     interface Listener {
@@ -49,6 +50,8 @@ final class ShellRecorder {
 
     private volatile boolean running = true;
     private volatile long startElapsedMs = 0L;
+    private volatile boolean saving = false;
+    private volatile int progress = 0;
     private Thread thread;
 
     ShellRecorder(Context ctx, int color, Uri outputUri, ParcelFileDescriptor outputPfd,
@@ -66,7 +69,7 @@ final class ShellRecorder {
         thread.start();
     }
 
-    /** 请求停止：置位并打断等待/睡眠；当前帧处理完后收尾写入 MP4。 */
+    /** 请求停止：录制中会唤醒计时循环进入合成；合成中不再响应。 */
     void requestStop() {
         running = false;
         Thread t = thread;
@@ -80,124 +83,91 @@ final class ShellRecorder {
         return Math.max(0L, SystemClock.elapsedRealtime() - s);
     }
 
+    boolean isSaving() {
+        return saving;
+    }
+
+    int getProgress() {
+        return progress;
+    }
+
     private void run() {
         boolean ok = false;
         String message = "";
-        VideoEncoder encoder = null;
-        FrameComposer.VideoRenderer renderer = null;
-        Bitmap composite = null;
-        Bitmap mainBmp = null;
-        Bitmap subBmp = null;
-        ExecutorService exec = null;
-        int frames = 0;
         boolean hitLimit = false;
+        ICapture svc = null;
+        ParcelFileDescriptor mainPfd = null;
+        ParcelFileDescriptor subPfd = null;
         try {
-            // 给主界面留出退到后台的时间，避免把本应用界面录进开头
-            Thread.sleep(350);
+            // 给主界面退到后台留时间，避免把本应用界面录进开头
+            Thread.sleep(450);
             if (!running) {
                 message = ctx.getString(R.string.recording_cancelled);
                 return;
             }
-            ICapture svc = CaptureController.acquireService(ctx);
-            renderer = FrameComposer.createVideoRenderer(ctx, color, OUT_W, OUT_H);
-            if (renderer == null) {
-                throw new IOException("frame template unavailable");
+            svc = CaptureController.acquireService(ctx);
+            int rMain = svc.startScreenRecord(CaptureService.ROLE_MAIN,
+                    BITRATE_MAIN, RECORD_TIME_LIMIT_SEC);
+            int rSub = svc.startScreenRecord(CaptureService.ROLE_SUB,
+                    BITRATE_SUB, RECORD_TIME_LIMIT_SEC);
+            if (rMain != 0 || rSub != 0) {
+                throw new IOException("screenrecord start failed: main=" + rMain + " sub=" + rSub);
             }
-            composite = Bitmap.createBitmap(OUT_W, OUT_H, Bitmap.Config.ARGB_8888);
-            encoder = new VideoEncoder(OUT_W, OUT_H, TARGET_FPS, BITRATE,
-                    outputPfd.getFileDescriptor());
-            encoder.start();
-
-            final ICapture fsvc = svc;
-            final Bitmap[] mainHolder = new Bitmap[1];
-            final Bitmap[] subHolder = new Bitmap[1];
-            final ByteBuffer[] mainBuf = new ByteBuffer[1];
-            final ByteBuffer[] subBuf = new ByteBuffer[1];
-            exec = Executors.newFixedThreadPool(2);
-
             startElapsedMs = SystemClock.elapsedRealtime();
-            final long startNs = SystemClock.elapsedRealtimeNanos();
             if (listener != null) listener.onStarted();
 
-            int consecutiveFail = 0;
-            long lastPtsNs = -1L;
-            final long targetFrameNs = 1_000_000_000L / TARGET_FPS;
-
+            // 录制阶段：App 侧只轮询计时，不做任何逐帧处理
             while (running) {
-                long elapsedMs = SystemClock.elapsedRealtime() - startElapsedMs;
-                if (elapsedMs >= MAX_DURATION_MS) {
+                long elapsed = SystemClock.elapsedRealtime() - startElapsedMs;
+                if (elapsed >= MAX_DURATION_MS) {
                     hitLimit = true;
                     break;
                 }
-                long iterStartNs = SystemClock.elapsedRealtimeNanos();
-                Future<Bitmap> mainF = exec.submit(() -> {
-                    Bitmap b = CaptureController.shotRaw(fsvc, CaptureService.ROLE_MAIN,
-                            mainHolder[0], mainBuf);
-                    mainHolder[0] = b;
-                    return b;
-                });
-                Future<Bitmap> subF = exec.submit(() -> {
-                    Bitmap b = CaptureController.shotRaw(fsvc, CaptureService.ROLE_SUB,
-                            subHolder[0], subBuf);
-                    subHolder[0] = b;
-                    return b;
-                });
-                Bitmap m;
-                Bitmap s;
                 try {
-                    m = mainF.get(6, TimeUnit.SECONDS);
-                    s = subF.get(6, TimeUnit.SECONDS);
+                    Thread.sleep(80);
                 } catch (InterruptedException ie) {
-                    mainF.cancel(true);
-                    subF.cancel(true);
-                    break;
-                } catch (Exception e) {
-                    mainF.cancel(true);
-                    subF.cancel(true);
-                    consecutiveFail++;
-                    Log.w(TAG, "record frame capture failed (" + consecutiveFail + ")", e);
-                    if (consecutiveFail >= 5) {
-                        throw new IOException("screen capture failed: " + e.getMessage(), e);
-                    }
-                    continue;
-                }
-                consecutiveFail = 0;
-                mainBmp = m;
-                subBmp = s;
-
-                renderer.render(composite, mainBmp, subBmp);
-
-                long ptsNs = SystemClock.elapsedRealtimeNanos() - startNs;
-                if (ptsNs <= lastPtsNs) ptsNs = lastPtsNs + 1_000_000L;
-                lastPtsNs = ptsNs;
-                encoder.encodeFrame(composite, ptsNs);
-                frames++;
-
-                long spentNs = SystemClock.elapsedRealtimeNanos() - iterStartNs;
-                if (spentNs < targetFrameNs) {
-                    long sleepNs = targetFrameNs - spentNs;
-                    try {
-                        Thread.sleep(sleepNs / 1_000_000L, (int) (sleepNs % 1_000_000L));
-                    } catch (InterruptedException ie) {
-                        break;
-                    }
+                    if (!running) break;
                 }
             }
 
-            if (frames <= 0) {
-                message = ctx.getString(R.string.recording_failed);
+            // 进入保存/合成阶段
+            saving = true;
+            progress = 0;
+            Thread.interrupted(); // 清除停止时可能残留的中断标记
+            final ICapture fsvc = svc;
+            // 两路并行发 SIGINT 并等退出，避免两路时长相差过大
+            Thread stopMain = new Thread(() -> stopRecorder(fsvc, CaptureService.ROLE_MAIN), "rpdl-stop-main");
+            Thread stopSub = new Thread(() -> stopRecorder(fsvc, CaptureService.ROLE_SUB), "rpdl-stop-sub");
+            stopMain.start();
+            stopSub.start();
+            try {
+                stopMain.join(8000);
+                stopSub.join(8000);
+            } catch (InterruptedException ie) {
+                Thread.interrupted();
+            }
+            startElapsedMs = 0L;
+
+            mainPfd = fsvc.openRecordFile(CaptureService.ROLE_MAIN);
+            subPfd = fsvc.openRecordFile(CaptureService.ROLE_SUB);
+            final long mainLen = mainPfd.getStatSize();
+            final long subLen = subPfd.getStatSize();
+            if (mainLen <= 0 || subLen <= 0) {
+                throw new IOException("raw recording empty: main=" + mainLen + " sub=" + subLen);
+            }
+            DualScreenCompositor compositor = new DualScreenCompositor(
+                    ctx, color, mainPfd, subPfd, outputPfd.getFileDescriptor(),
+                    pct -> progress = pct);
+            boolean composed = compositor.compose();
+            if (composed) {
+                ok = true;
+                message = ctx.getString(hitLimit
+                        ? R.string.recording_saved_limit : R.string.recording_saved, fileName);
             } else {
-                boolean finished = encoder.finish();
-                encoder = null;
-                if (finished) {
-                    ok = true;
-                    message = ctx.getString(hitLimit
-                            ? R.string.recording_saved_limit : R.string.recording_saved, fileName);
-                } else {
-                    message = ctx.getString(R.string.recording_failed);
-                }
+                message = ctx.getString(R.string.recording_failed);
             }
         } catch (InterruptedException ie) {
+            Thread.interrupted();
             message = ctx.getString(R.string.recording_cancelled);
         } catch (Throwable t) {
             Log.e(TAG, "recording failed", t);
@@ -205,28 +175,13 @@ final class ShellRecorder {
             message = ctx.getString(R.string.recording_failed)
                     + (detail == null || detail.isEmpty() ? "" : "：" + detail);
         } finally {
-            if (encoder != null) {
-                encoder.release();
-            }
-            if (exec != null) {
-                exec.shutdownNow();
+            closeQuietly(mainPfd);
+            closeQuietly(subPfd);
+            if (svc != null) {
                 try {
-                    Thread.interrupted();
-                    exec.awaitTermination(2, TimeUnit.SECONDS);
-                } catch (InterruptedException ignored) {
+                    svc.deleteRecordFiles();
+                } catch (Throwable ignored) {
                 }
-            }
-            if (renderer != null) {
-                renderer.recycle();
-            }
-            if (composite != null && !composite.isRecycled()) {
-                composite.recycle();
-            }
-            if (mainBmp != null && !mainBmp.isRecycled()) {
-                mainBmp.recycle();
-            }
-            if (subBmp != null && !subBmp.isRecycled()) {
-                subBmp.recycle();
             }
             try {
                 outputPfd.close();
@@ -246,6 +201,24 @@ final class ShellRecorder {
             }
             if (listener != null) {
                 listener.onFinished(ok, message, ok ? outputUri : null, fileName);
+            }
+        }
+    }
+
+    private static void stopRecorder(ICapture svc, int role) {
+        try {
+            int code = svc.stopScreenRecord(role);
+            Log.i(TAG, "stop screenrecord role=" + role + " code=" + code);
+        } catch (Throwable t) {
+            Log.w(TAG, "stop screenrecord failed role=" + role, t);
+        }
+    }
+
+    private static void closeQuietly(ParcelFileDescriptor pfd) {
+        if (pfd != null) {
+            try {
+                pfd.close();
+            } catch (Throwable ignored) {
             }
         }
     }

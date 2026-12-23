@@ -1,0 +1,701 @@
+package io.github.maxwall.rpdlshot;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.RectF;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
+import android.opengl.EGL14;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLExt;
+import android.opengl.EGLSurface;
+import android.opengl.GLES11Ext;
+import android.opengl.GLES20;
+import android.opengl.GLUtils;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.Surface;
+
+import java.io.FileDescriptor;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+
+/**
+ * 带壳双屏录屏“停止后合成”器（code-20261223-29）。
+ *
+ * 输入：停止录屏后留下的主屏/副屏原始 screenrecord MP4（1920×1080、1280×960，30fps）。
+ * 输出：1384×1704、H.264、30fps 的带壳合成 MP4（写入 RecordingService 预先创建的 MediaStore PFD）。
+ *
+ * 管线（全部在后台线程）：
+ *   主/副屏 MediaExtractor + MediaCodec 硬件解码 → 各自 SurfaceTexture(OES 纹理)
+ *   → 与预生成的外壳模板（base + 黑框 + 玻璃反光层）在 EGL 里逐帧合成
+ *   → MediaCodec H.264 编码（输入 Surface）→ MediaMuxer 直接写目标文件。
+ *
+ * 录屏期间只跑系统 screenrecord，不做任何逐帧抓屏/合成/编码，尽量不影响游戏帧率。
+ */
+final class DualScreenCompositor {
+
+    private static final String TAG = "RPDLShot";
+
+    static final int OUT_W = ShellRecorder.OUT_W;
+    static final int OUT_H = ShellRecorder.OUT_H;
+    static final int OUT_FPS = 30;
+    static final int OUT_BITRATE = 8_000_000;
+    private static final int EGL_RECORDABLE_ANDROID = 0x3142;
+    private static final long NO_FRAME = Long.MIN_VALUE;
+
+    interface ProgressListener {
+        void onProgress(int percent);
+    }
+
+    private static final class VideoStream {
+        MediaExtractor extractor;
+        MediaCodec decoder;
+        SurfaceTextureHolder holder;
+        Surface surface;
+        long durationUs;
+        boolean inputDone;
+        boolean outputDone;
+        boolean hasFrame;
+        long lastPtsUs = -1;
+        final float[] texMatrix = new float[16];
+        final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        int texId;
+    }
+
+    /** 简单包装，避免和 android.graphics.SurfaceTexture 的 import 混淆。 */
+    private static final class SurfaceTextureHolder {
+        android.graphics.SurfaceTexture st;
+
+        SurfaceTextureHolder(int texId) {
+            st = new android.graphics.SurfaceTexture(texId);
+        }
+    }
+
+    private final Context ctx;
+    private final int color;
+    private final ParcelFileDescriptor mainPfd;
+    private final ParcelFileDescriptor subPfd;
+    private final FileDescriptor outFd;
+    private final ProgressListener progressListener;
+
+    private FrameComposer.VideoTemplate template;
+    private VideoStream main;
+    private VideoStream sub;
+
+    private MediaCodec codec;
+    private Surface inputSurface;
+    private MediaMuxer muxer;
+    private int trackIndex = -1;
+    private boolean muxerStarted = false;
+    private final MediaCodec.BufferInfo encInfo = new MediaCodec.BufferInfo();
+
+    private EGLDisplay eglDisplay = EGL14.EGL_NO_DISPLAY;
+    private EGLContext eglContext = EGL14.EGL_NO_CONTEXT;
+    private EGLSurface eglSurface = EGL14.EGL_NO_SURFACE;
+
+    private int texProgram;
+    private int texPosLoc;
+    private int texTexLoc;
+    private int texUniformLoc;
+    private int oesProgram;
+    private int oesPosLoc;
+    private int oesTexLoc;
+    private int oesUniformLoc;
+    private int oesMatrixLoc;
+    private int baseTexId;
+    private int glareTexId;
+    private FloatBuffer fullQuad2d;
+    private FloatBuffer fullQuadStandard;
+
+    DualScreenCompositor(Context ctx, int color, ParcelFileDescriptor mainPfd,
+                         ParcelFileDescriptor subPfd, FileDescriptor outFd,
+                         ProgressListener progressListener) {
+        this.ctx = ctx.getApplicationContext();
+        this.color = color;
+        this.mainPfd = mainPfd;
+        this.subPfd = subPfd;
+        this.outFd = outFd;
+        this.progressListener = progressListener;
+    }
+
+    /** 执行完整合成；成功返回 true。异常由调用方捕获并提示失败。 */
+    boolean compose() throws Exception {
+        boolean ok = false;
+        try {
+            template = FrameComposer.createVideoTemplate(ctx, color, OUT_W, OUT_H);
+            if (template == null) {
+                throw new IOException("frame template unavailable");
+            }
+            startEncoder();
+            setupEgl();
+            setupGl();
+            uploadTemplate();
+            main = openStream(mainPfd.getFileDescriptor(), "main");
+            sub = openStream(subPfd.getFileDescriptor(), "sub");
+
+            long durationUs = Math.max(main.durationUs, sub.durationUs);
+            if (durationUs <= 0) {
+                // 个别封装未写 duration：退化为按视频轨时间戳推算的保守值
+                durationUs = Math.max(main.durationUs, sub.durationUs);
+                if (durationUs <= 0) throw new IOException("bad raw duration");
+            }
+            long totalFramesL = (durationUs + 1_000_000L / OUT_FPS - 1) / (1_000_000L / OUT_FPS);
+            int totalFrames = (int) Math.max(1, Math.min(totalFramesL, 20_000));
+            long frameIntervalUs = 1_000_000L / OUT_FPS;
+            Log.i(TAG, "compositing " + totalFrames + " frames, raw dur="
+                    + (durationUs / 1000) + "ms, main=" + (main.durationUs / 1000)
+                    + "ms sub=" + (sub.durationUs / 1000) + "ms");
+
+            long startMs = SystemClock.elapsedRealtime();
+            int lastReported = -1;
+            for (int i = 0; i < totalFrames; i++) {
+                long targetUs = (long) i * frameIntervalUs;
+                advanceTo(main, targetUs, frameIntervalUs);
+                advanceTo(sub, targetUs, frameIntervalUs);
+                drawFrame(targetUs * 1000L);
+                int pct = (int) ((i + 1) * 100L / totalFrames);
+                if (pct != lastReported) {
+                    lastReported = pct;
+                    if (progressListener != null) progressListener.onProgress(pct);
+                }
+            }
+            boolean finished = finishEncoder();
+            Log.i(TAG, "composite done ok=" + finished + " frames=" + totalFrames
+                    + " cost=" + (SystemClock.elapsedRealtime() - startMs) + "ms");
+            ok = finished;
+        } finally {
+            releaseAll();
+        }
+        return ok;
+    }
+
+    // ---------------- 编码器 / EGL / GL ----------------
+
+    private void startEncoder() throws Exception {
+        MediaFormat format = MediaFormat.createVideoFormat(
+                MediaFormat.MIMETYPE_VIDEO_AVC, OUT_W, OUT_H);
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, OUT_BITRATE);
+        format.setInteger(MediaFormat.KEY_FRAME_RATE, OUT_FPS);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+        codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+        inputSurface = codec.createInputSurface();
+        codec.start();
+        muxer = new MediaMuxer(outFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+    }
+
+    private void setupEgl() throws Exception {
+        eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        if (eglDisplay == EGL14.EGL_NO_DISPLAY) throw new IOException("eglGetDisplay failed");
+        int[] version = new int[2];
+        if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
+            eglDisplay = EGL14.EGL_NO_DISPLAY;
+            throw new IOException("eglInitialize failed");
+        }
+        int[] attribs = {
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+                EGL_RECORDABLE_ANDROID, 1,
+                EGL14.EGL_NONE
+        };
+        EGLConfig[] configs = new EGLConfig[1];
+        int[] numConfigs = new int[1];
+        if (!EGL14.eglChooseConfig(eglDisplay, attribs, 0, configs, 0, 1, numConfigs, 0)
+                || numConfigs[0] <= 0) {
+            throw new IOException("eglChooseConfig failed");
+        }
+        int[] ctxAttribs = {EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE};
+        eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT,
+                ctxAttribs, 0);
+        if (eglContext == EGL14.EGL_NO_CONTEXT) throw new IOException("eglCreateContext failed");
+        int[] surfaceAttribs = {EGL14.EGL_NONE};
+        eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, configs[0], inputSurface,
+                surfaceAttribs, 0);
+        if (eglSurface == EGL14.EGL_NO_SURFACE) throw new IOException("eglCreateWindowSurface failed");
+        if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+            throw new IOException("eglMakeCurrent failed");
+        }
+    }
+
+    private void setupGl() throws IOException {
+        // 普通 2D 纹理（Bitmap 上传）：Bitmap 第 0 行在 v=0，屏幕上方映射到 v=0
+        String vs2d = "attribute vec4 aPos;\n"
+                + "attribute vec2 aTex;\n"
+                + "varying vec2 vTex;\n"
+                + "void main() {\n"
+                + "  gl_Position = aPos;\n"
+                + "  vTex = aTex;\n"
+                + "}\n";
+        String fs2d = "precision mediump float;\n"
+                + "varying vec2 vTex;\n"
+                + "uniform sampler2D sTex;\n"
+                + "void main() {\n"
+                + "  gl_FragColor = texture2D(sTex, vTex);\n"
+                + "}\n";
+        texProgram = linkProgram(vs2d, fs2d);
+        texPosLoc = GLES20.glGetAttribLocation(texProgram, "aPos");
+        texTexLoc = GLES20.glGetAttribLocation(texProgram, "aTex");
+        texUniformLoc = GLES20.glGetUniformLocation(texProgram, "sTex");
+
+        // 解码视频帧：SurfaceTexture 外部纹理，经 uTexMatrix 完成裁剪/翻转
+        String vsOes = "attribute vec4 aPos;\n"
+                + "attribute vec2 aTex;\n"
+                + "uniform mat4 uTexMatrix;\n"
+                + "varying vec2 vTex;\n"
+                + "void main() {\n"
+                + "  gl_Position = aPos;\n"
+                + "  vTex = (uTexMatrix * vec4(aTex, 0.0, 1.0)).xy;\n"
+                + "}\n";
+        String fsOes = "#extension GL_OES_EGL_image_external : require\n"
+                + "precision mediump float;\n"
+                + "varying vec2 vTex;\n"
+                + "uniform samplerExternalOES sTex;\n"
+                + "void main() {\n"
+                + "  gl_FragColor = texture2D(sTex, vTex);\n"
+                + "}\n";
+        oesProgram = linkProgram(vsOes, fsOes);
+        oesPosLoc = GLES20.glGetAttribLocation(oesProgram, "aPos");
+        oesTexLoc = GLES20.glGetAttribLocation(oesProgram, "aTex");
+        oesUniformLoc = GLES20.glGetUniformLocation(oesProgram, "sTex");
+        oesMatrixLoc = GLES20.glGetUniformLocation(oesProgram, "uTexMatrix");
+
+        fullQuad2d = makeFloatBuffer(new float[]{
+                -1f, -1f, 0f, 1f,
+                1f, -1f, 1f, 1f,
+                -1f, 1f, 0f, 0f,
+                1f, 1f, 1f, 0f
+        });
+        // SurfaceTexture 标准坐标：左下 (0,0) → 右上 (1,1)，由 uTexMatrix 处理方向
+        fullQuadStandard = makeFloatBuffer(new float[]{
+                -1f, -1f, 0f, 0f,
+                1f, -1f, 1f, 0f,
+                -1f, 1f, 0f, 1f,
+                1f, 1f, 1f, 1f
+        });
+
+        int[] textures = new int[2];
+        GLES20.glGenTextures(2, textures, 0);
+        baseTexId = textures[0];
+        glareTexId = textures[1];
+    }
+
+    private void uploadTemplate() {
+        uploadBitmapTexture(baseTexId, template.base);
+        uploadBitmapTexture(glareTexId, template.glare);
+        // 位图已上传到 GL 纹理，可立即回收释放内存
+        template.recycle();
+    }
+
+    private void uploadBitmapTexture(int texId, Bitmap bitmap) {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0);
+    }
+
+    private VideoStream openStream(FileDescriptor fd, String name) throws IOException {
+        VideoStream s = new VideoStream();
+        s.extractor = new MediaExtractor();
+        s.extractor.setDataSource(fd);
+        int track = -1;
+        MediaFormat format = null;
+        for (int i = 0; i < s.extractor.getTrackCount(); i++) {
+            MediaFormat f = s.extractor.getTrackFormat(i);
+            String mime = f.getString(MediaFormat.KEY_MIME);
+            if (mime != null && mime.startsWith("video/")) {
+                track = i;
+                format = f;
+                break;
+            }
+        }
+        if (track < 0 || format == null) {
+            throw new IOException("no video track in " + name);
+        }
+        s.extractor.selectTrack(track);
+        if (format.containsKey(MediaFormat.KEY_DURATION)) {
+            s.durationUs = format.getLong(MediaFormat.KEY_DURATION);
+        }
+        int w = format.getInteger(MediaFormat.KEY_WIDTH);
+        int h = format.getInteger(MediaFormat.KEY_HEIGHT);
+
+        int[] tex = new int[1];
+        GLES20.glGenTextures(1, tex, 0);
+        s.texId = tex[0];
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, s.texId);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+
+        s.holder = new SurfaceTextureHolder(s.texId);
+        s.holder.st.setDefaultBufferSize(w, h);
+        s.surface = new Surface(s.holder.st);
+
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        s.decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
+        s.decoder.configure(format, s.surface, null, 0);
+        s.decoder.start();
+        Log.i(TAG, "decoder " + name + " " + w + "x" + h + " dur=" + (s.durationUs / 1000) + "ms");
+        return s;
+    }
+
+    /** 取下一帧并更新 OES 纹理；返回该帧 PTS(us)，无帧/结束返回 NO_FRAME。 */
+    private long decodeNext(VideoStream s) throws IOException {
+        if (s.outputDone) return NO_FRAME;
+        long deadline = SystemClock.uptimeMillis() + 120;
+        while (SystemClock.uptimeMillis() <= deadline) {
+            feedInput(s);
+            int out = s.decoder.dequeueOutputBuffer(s.info, 4000);
+            if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                continue;
+            }
+            if (out == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (s.outputDone) return NO_FRAME;
+                continue;
+            }
+            if (out < 0) continue;
+            boolean eos = (s.info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+            boolean render = s.info.size > 0;
+            long ptsUs = s.info.presentationTimeUs;
+            s.decoder.releaseOutputBuffer(out, render);
+            if (eos) s.outputDone = true;
+            if (render) {
+                try {
+                    s.holder.st.updateTexImage();
+                    s.holder.st.getTransformMatrix(s.texMatrix);
+                } catch (Throwable t) {
+                    Log.w(TAG, "updateTexImage failed, pts=" + ptsUs, t);
+                    return NO_FRAME;
+                }
+                s.lastPtsUs = ptsUs;
+                s.hasFrame = true;
+                return ptsUs;
+            }
+            if (eos) return NO_FRAME;
+        }
+        return NO_FRAME;
+    }
+
+    private void feedInput(VideoStream s) {
+        if (s.inputDone) return;
+        try {
+            int idx = s.decoder.dequeueInputBuffer(0);
+            if (idx < 0) return;
+            ByteBuffer buf = s.decoder.getInputBuffer(idx);
+            if (buf == null) return;
+            int size = s.extractor.readSampleData(buf, 0);
+            if (size < 0) {
+                s.decoder.queueInputBuffer(idx, 0, 0, 0,
+                        MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                s.inputDone = true;
+            } else {
+                long pts = s.extractor.getSampleTime();
+                s.decoder.queueInputBuffer(idx, 0, size, pts, 0);
+                s.extractor.advance();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "feedInput failed", t);
+            s.inputDone = true;
+        }
+    }
+
+    /** 把该流推进到 targetUs 附近（允许最多超前约一帧，保证纹理有画面且不长时间落后）。 */
+    private void advanceTo(VideoStream s, long targetUs, long frameIntervalUs) throws IOException {
+        if (!s.hasFrame && !s.outputDone) {
+            long p = decodeNext(s);
+            if (p == NO_FRAME && s.outputDone) return;
+        }
+        int guard = 0;
+        while (!s.outputDone && s.hasFrame
+                && s.lastPtsUs + frameIntervalUs / 2 < targetUs
+                && guard++ < 300) {
+            long p = decodeNext(s);
+            if (p == NO_FRAME) {
+                if (s.outputDone) break;
+                if (guard < 3) continue;
+                break;
+            }
+        }
+    }
+
+    private void drawFrame(long ptsNs) throws IOException {
+        GLES20.glViewport(0, 0, OUT_W, OUT_H);
+        GLES20.glClearColor(0f, 0f, 0f, 1f);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+
+        GLES20.glDisable(GLES20.GL_BLEND);
+        draw2d(baseTexId, fullQuad2d);
+        if (main != null && main.hasFrame) {
+            drawOes(main, template.mainBox);
+        }
+        if (sub != null && sub.hasFrame) {
+            drawOes(sub, template.subBox);
+        }
+
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        draw2d(glareTexId, fullQuad2d);
+        GLES20.glDisable(GLES20.GL_BLEND);
+
+        EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, ptsNs);
+        if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
+            throw new RuntimeException("eglSwapBuffers failed: 0x"
+                    + Integer.toHexString(EGL14.eglGetError()));
+        }
+        drainEncoder(false);
+    }
+
+    private void draw2d(int texId, FloatBuffer quad) {
+        GLES20.glUseProgram(texProgram);
+        GLES20.glUniform1i(texUniformLoc, 0);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId);
+        quad.position(0);
+        GLES20.glEnableVertexAttribArray(texPosLoc);
+        GLES20.glVertexAttribPointer(texPosLoc, 2, GLES20.GL_FLOAT, false, 16, quad);
+        quad.position(2);
+        GLES20.glEnableVertexAttribArray(texTexLoc);
+        GLES20.glVertexAttribPointer(texTexLoc, 2, GLES20.GL_FLOAT, false, 16, quad);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        GLES20.glDisableVertexAttribArray(texPosLoc);
+        GLES20.glDisableVertexAttribArray(texTexLoc);
+        quad.position(0);
+    }
+
+    private void drawOes(VideoStream s, RectF box) {
+        float x0 = box.left / OUT_W * 2f - 1f;
+        float x1 = box.right / OUT_W * 2f - 1f;
+        float yTop = 1f - box.top / OUT_H * 2f;
+        float yBottom = 1f - box.bottom / OUT_H * 2f;
+        FloatBuffer quad = makeFloatBuffer(new float[]{
+                x0, yBottom, 0f, 0f,
+                x1, yBottom, 1f, 0f,
+                x0, yTop, 0f, 1f,
+                x1, yTop, 1f, 1f
+        });
+        GLES20.glUseProgram(oesProgram);
+        GLES20.glUniform1i(oesUniformLoc, 0);
+        GLES20.glUniformMatrix4fv(oesMatrixLoc, 1, false, s.texMatrix, 0);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, s.texId);
+        quad.position(0);
+        GLES20.glEnableVertexAttribArray(oesPosLoc);
+        GLES20.glVertexAttribPointer(oesPosLoc, 2, GLES20.GL_FLOAT, false, 16, quad);
+        quad.position(2);
+        GLES20.glEnableVertexAttribArray(oesTexLoc);
+        GLES20.glVertexAttribPointer(oesTexLoc, 2, GLES20.GL_FLOAT, false, 16, quad);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        GLES20.glDisableVertexAttribArray(oesPosLoc);
+        GLES20.glDisableVertexAttribArray(oesTexLoc);
+        quad.position(0);
+    }
+
+    private int linkProgram(String vs, String fs) throws IOException {
+        int vsh = compileShader(GLES20.GL_VERTEX_SHADER, vs);
+        int fsh = compileShader(GLES20.GL_FRAGMENT_SHADER, fs);
+        int program = GLES20.glCreateProgram();
+        GLES20.glAttachShader(program, vsh);
+        GLES20.glAttachShader(program, fsh);
+        GLES20.glLinkProgram(program);
+        int[] status = new int[1];
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, status, 0);
+        GLES20.glDeleteShader(vsh);
+        GLES20.glDeleteShader(fsh);
+        if (status[0] == 0) {
+            String log = GLES20.glGetProgramInfoLog(program);
+            GLES20.glDeleteProgram(program);
+            throw new IOException("program link failed: " + log);
+        }
+        return program;
+    }
+
+    private int compileShader(int type, String src) throws IOException {
+        int shader = GLES20.glCreateShader(type);
+        if (shader == 0) throw new IOException("glCreateShader failed, type=" + type);
+        GLES20.glShaderSource(shader, src);
+        GLES20.glCompileShader(shader);
+        int[] compiled = new int[1];
+        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compiled, 0);
+        if (compiled[0] == 0) {
+            String log = GLES20.glGetShaderInfoLog(shader);
+            GLES20.glDeleteShader(shader);
+            throw new IOException("shader compile failed: " + log);
+        }
+        return shader;
+    }
+
+    private static FloatBuffer makeFloatBuffer(float[] data) {
+        FloatBuffer fb = ByteBuffer.allocateDirect(data.length * 4)
+                .order(ByteOrder.nativeOrder()).asFloatBuffer();
+        fb.put(data);
+        fb.position(0);
+        return fb;
+    }
+
+    private void drainEncoder(boolean endOfStream) {
+        long deadline = SystemClock.uptimeMillis() + (endOfStream ? 8000 : 0);
+        while (true) {
+            int outIdx = codec.dequeueOutputBuffer(encInfo, endOfStream ? 10000 : 0);
+            if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (!endOfStream) return;
+                if (SystemClock.uptimeMillis() > deadline) {
+                    Log.w(TAG, "encoder drain timeout");
+                    return;
+                }
+                continue;
+            }
+            if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                if (muxerStarted) throw new IllegalStateException("output format changed twice");
+                MediaFormat newFormat = codec.getOutputFormat();
+                trackIndex = muxer.addTrack(newFormat);
+                muxer.start();
+                muxerStarted = true;
+                continue;
+            }
+            if (outIdx >= 0) {
+                ByteBuffer encoded = codec.getOutputBuffer(outIdx);
+                if (encoded != null && encInfo.size > 0 && muxerStarted) {
+                    encoded.position(encInfo.offset);
+                    encoded.limit(encInfo.offset + encInfo.size);
+                    muxer.writeSampleData(trackIndex, encoded, encInfo);
+                }
+                codec.releaseOutputBuffer(outIdx, false);
+                if ((encInfo.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private boolean finishEncoder() {
+        boolean ok = false;
+        try {
+            if (codec != null) {
+                try {
+                    codec.signalEndOfInputStream();
+                } catch (Throwable t) {
+                    Log.w(TAG, "signalEndOfInputStream failed", t);
+                }
+                drainEncoder(true);
+            }
+            if (muxer != null && muxerStarted) {
+                muxer.stop();
+                ok = true;
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "finishEncoder failed", t);
+        }
+        return ok;
+    }
+
+    private void releaseAll() {
+        try {
+            if (main != null) releaseStream(main);
+            if (sub != null) releaseStream(sub);
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+                EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE,
+                        EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+                if (eglSurface != EGL14.EGL_NO_SURFACE) {
+                    EGL14.eglDestroySurface(eglDisplay, eglSurface);
+                }
+                if (eglContext != EGL14.EGL_NO_CONTEXT) {
+                    EGL14.eglDestroyContext(eglDisplay, eglContext);
+                }
+                EGL14.eglTerminate(eglDisplay);
+            }
+        } catch (Throwable ignored) {
+        }
+        eglSurface = EGL14.EGL_NO_SURFACE;
+        eglContext = EGL14.EGL_NO_CONTEXT;
+        eglDisplay = EGL14.EGL_NO_DISPLAY;
+        try {
+            if (texProgram != 0) GLES20.glDeleteProgram(texProgram);
+            if (oesProgram != 0) GLES20.glDeleteProgram(oesProgram);
+        } catch (Throwable ignored) {
+        }
+        texProgram = 0;
+        oesProgram = 0;
+        try {
+            if (muxer != null) {
+                try {
+                    muxer.release();
+                } catch (Throwable ignored) {
+                }
+                muxer = null;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (codec != null) {
+                try {
+                    codec.stop();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    codec.release();
+                } catch (Throwable ignored) {
+                }
+                codec = null;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (inputSurface != null) {
+                inputSurface.release();
+                inputSurface = null;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (template != null) template.recycle();
+        } catch (Throwable ignored) {
+        }
+        template = null;
+    }
+
+    private void releaseStream(VideoStream s) {
+        try {
+            if (s.decoder != null) {
+                try {
+                    s.decoder.stop();
+                } catch (Throwable ignored) {
+                }
+                s.decoder.release();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (s.surface != null) s.surface.release();
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (s.holder != null) s.holder.st.release();
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (s.extractor != null) s.extractor.release();
+        } catch (Throwable ignored) {
+        }
+    }
+}

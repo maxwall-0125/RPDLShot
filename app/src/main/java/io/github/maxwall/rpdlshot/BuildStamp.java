@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261223-28";
+    static final String CODE = "20261223-29";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "新增带壳上下屏录屏功能第一版（MP4无音轨，主界面按钮+通知栏停止）";
+    static final String NOTE = "带壳录屏改为双屏硬录+停止后合成（screenrecord 双屏30fps，停止后解码合成1384×1704@30fps）";
 
     private BuildStamp() {
     }

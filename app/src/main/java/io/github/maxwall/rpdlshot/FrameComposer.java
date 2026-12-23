@@ -220,6 +220,88 @@ public final class FrameComposer {
         }
     }
 
+    /**
+     * 录屏停止后合成用的模板（code-20261223-29）：一次性生成两张全画幅位图，
+     * base = 外壳底图 + 主/副屏框填黑；glare = 透明底、仅屏幕框内的玻璃反光。
+     * GL 侧先画 base，再把解码后的主/副屏视频贴进屏幕框，最后叠加 glare。
+     */
+    public static final class VideoTemplate {
+        public final Bitmap base;
+        public final Bitmap glare;
+        public final RectF mainBox;
+        public final RectF subBox;
+        public final int width;
+        public final int height;
+
+        VideoTemplate(Bitmap base, Bitmap glare, RectF mainBox, RectF subBox, int width, int height) {
+            this.base = base;
+            this.glare = glare;
+            this.mainBox = new RectF(mainBox);
+            this.subBox = new RectF(subBox);
+            this.width = width;
+            this.height = height;
+        }
+
+        public void recycle() {
+            if (base != null && !base.isRecycled()) base.recycle();
+            if (glare != null && !glare.isRecycled()) glare.recycle();
+        }
+    }
+
+    /** 创建录屏合成模板；返回 null 表示底图解码失败。与截图/实时录屏缓存完全隔离。 */
+    public static VideoTemplate createVideoTemplate(Context ctx, int color, int outW, int outH) {
+        int c = normalizeColor(color);
+        Bitmap decoded = decodeFrame(ctx, c);
+        if (decoded == null && c != COLOR_DEFAULT) {
+            decoded = decodeFrame(ctx, COLOR_DEFAULT);
+        }
+        if (decoded == null) return null;
+        Bitmap base = null;
+        Bitmap glare = null;
+        try {
+            base = Bitmap.createScaledBitmap(decoded, outW, outH, true);
+            if (base != decoded) {
+                decoded.recycle();
+            }
+            decoded = null;
+            if (!base.isMutable()) {
+                Bitmap mutable = base.copy(Bitmap.Config.ARGB_8888, true);
+                base.recycle();
+                base = mutable;
+            }
+            float sx = outW / BASE_W;
+            float sy = outH / BASE_H;
+            RectF mainBox = scaleBox(MAIN_BOX, sx, sy);
+            RectF subBox = scaleBox(SUB_BOX, sx, sy);
+
+            Canvas bc = new Canvas(base);
+            Paint black = new Paint(Paint.ANTI_ALIAS_FLAG);
+            black.setColor(0xFF000000);
+            bc.drawRect(mainBox, black);
+            bc.drawRect(subBox, black);
+
+            glare = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+            Canvas gc = new Canvas(glare);
+            Paint gp = new Paint(Paint.FILTER_BITMAP_FLAG);
+            Bitmap gMain = buildScaledGlare(mainBox);
+            Bitmap gSub = buildScaledGlare(subBox);
+            if (gMain != null) {
+                gc.drawBitmap(gMain, null, mainBox, gp);
+                gMain.recycle();
+            }
+            if (gSub != null) {
+                gc.drawBitmap(gSub, null, subBox, gp);
+                gSub.recycle();
+            }
+            return new VideoTemplate(base, glare, mainBox, subBox, outW, outH);
+        } catch (Throwable t) {
+            Log.e(TAG, "create video template failed", t);
+            if (base != null && !base.isRecycled()) base.recycle();
+            if (glare != null && !glare.isRecycled()) glare.recycle();
+            if (decoded != null && !decoded.isRecycled()) decoded.recycle();
+            return null;
+        }
+    }
     private static Bitmap buildScaledGlare(RectF box) {
         int bw = Math.max(1, Math.round(box.width()));
         int bh = Math.max(1, Math.round(box.height()));
@@ -358,3 +440,4 @@ public final class FrameComposer {
         c.drawRect(r, p);
     }
 }
+

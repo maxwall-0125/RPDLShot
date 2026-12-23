@@ -25,9 +25,9 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * 带壳上下屏录屏前台服务（code-20261223-28 第一版）。
+ * 带壳上下屏录屏前台服务（code-20261223-29：双屏硬录 + 停止后合成）。
  *
- * 负责：常驻通知（含“停止录屏”动作与计时）、创建 MediaStore 目标 MP4、启动 ShellRecorder、
+ * 负责：常驻通知（录制中含“停止录屏”动作与计时，停止后显示合成进度）、创建 MediaStore 目标 MP4、启动 ShellRecorder、
  * 收尾保存并通知结果。录屏期间悬浮球隐藏、普通截图入口被 CaptureController 拦截，避免争用抓屏服务。
  */
 public class RecordingService extends Service {
@@ -105,6 +105,19 @@ public class RecordingService extends Service {
         RecordingService s = instance;
         if (s == null || s.recorder == null) return 0L;
         return s.recorder.getElapsedMs();
+    }
+
+    /** 已停止录制、正在停止后合成带壳视频。 */
+    static boolean isSaving() {
+        RecordingService s = instance;
+        return s != null && s.recorder != null && s.recorder.isSaving();
+    }
+
+    /** 停止后合成进度 0..100。 */
+    static int getSavingProgress() {
+        RecordingService s = instance;
+        if (s == null || s.recorder == null) return 0;
+        return s.recorder.getProgress();
     }
 
     /** 录屏准备/进行/保存期间禁止同时发起普通截图。 */
@@ -203,6 +216,7 @@ public class RecordingService extends Service {
             return;
         }
         if (stopping) return;
+        if (recorder != null && recorder.isSaving()) return; // 已在合成，不可再取消
         stopping = true;
         if (recorder == null) {
             // 还在准备阶段：取消尚未执行的启动
@@ -304,11 +318,15 @@ public class RecordingService extends Service {
 
     private void updateNotification() {
         String text;
-        long elapsed = getElapsedMs();
-        if (elapsed <= 0L) {
-            text = getString(R.string.record_preparing);
+        if (recorder != null && recorder.isSaving()) {
+            text = getString(R.string.record_compositing, recorder.getProgress());
         } else {
-            text = getString(R.string.recording_notif_text, formatDuration(elapsed));
+            long elapsed = getElapsedMs();
+            if (elapsed <= 0L) {
+                text = getString(R.string.record_preparing);
+            } else {
+                text = getString(R.string.recording_notif_text, formatDuration(elapsed));
+            }
         }
         updateNotificationWithText(text);
     }
@@ -317,7 +335,8 @@ public class RecordingService extends Service {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) {
-                nm.notify(NOTIF_ID, buildNotification(text, true));
+                boolean showStop = !stopping && (recorder == null || !recorder.isSaving());
+                nm.notify(NOTIF_ID, buildNotification(text, showStop));
             }
         } catch (Throwable ignored) {
         }

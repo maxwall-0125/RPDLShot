@@ -322,6 +322,171 @@ public final class CaptureService extends ICapture.Stub {
                 + " (target " + targetW + "x" + targetH + ")");
     }
 
+    // ---------------- code-20261223-29：双屏硬录（screenrecord 原生录制） ----------------
+
+    private final Map<Integer, Process> recProcs = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String recordPath(int role) {
+        return role == ROLE_MAIN ? "/data/local/tmp/rpdl_rec_main.mp4"
+                : "/data/local/tmp/rpdl_rec_sub.mp4";
+    }
+
+    private static String recordPidPath(int role) {
+        return role == ROLE_MAIN ? "/data/local/tmp/rpdl_rec_main.pid"
+                : "/data/local/tmp/rpdl_rec_sub.pid";
+    }
+
+    /** 读取 shell 包装脚本写下的 screenrecord 进程号；读不到返回 -1。 */
+    private static long readRecordPid(int role) {
+        java.io.File pf = new java.io.File(recordPidPath(role));
+        if (!pf.exists()) return -1L;
+        try (BufferedReader r = new BufferedReader(new java.io.FileReader(pf))) {
+            String line = r.readLine();
+            if (line == null) return -1L;
+            return Long.parseLong(line.trim());
+        } catch (Throwable t) {
+            return -1L;
+        }
+    }
+
+    /**
+     * 启动某块屏的原生 screenrecord（不指定 --size，使用该屏原生分辨率：
+     * 主屏 1920×1080、副屏 1280×960；实测指定 --size 会报 Encoder failed -38）。
+     * 返回 0 启动成功，-1 失败。
+     */
+    @Override
+    public synchronized int startScreenRecord(int role, int bitRate, int timeLimitSec) {
+        if (role != ROLE_MAIN && role != ROLE_SUB) return -1;
+        try {
+            int prev = stopScreenRecordLocked(role);
+            if (prev == -2) return -1;
+            final String id = resolveDisplayId(role);
+            File out = new File(recordPath(role));
+            if (out.exists()) out.delete();
+            File pidFile = new File(recordPidPath(role));
+            if (pidFile.exists()) pidFile.delete();
+            // Android 的 java.lang.Process 不暴露 pid()，用 sh 包一层：先 echo $$ 记下 PID，
+            // 再 exec 成 screenrecord（PID 不变），停止时就能用 kill -2 精确发 SIGINT。
+            String cmd = "echo $$ > " + recordPidPath(role) + "; exec /system/bin/screenrecord"
+                    + " --display-id " + id
+                    + " --bit-rate " + bitRate
+                    + " --time-limit " + timeLimitSec
+                    + " " + out.getAbsolutePath();
+            ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", cmd);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            recProcs.put(role, p);
+            final Process proc = p;
+            final int r = role;
+            Thread drain = new Thread(() -> {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(proc.getInputStream()))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        Log.i(TAG, "screenrecord[" + r + "] " + line);
+                    }
+                } catch (IOException ignored) {
+                }
+            });
+            drain.setDaemon(true);
+            drain.start();
+            try {
+                // 编码器被占用时 screenrecord 约 200-300ms 后才退出，450ms 可覆盖该失败窗口
+                Thread.sleep(450);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+            if (!p.isAlive()) {
+                int code = -1;
+                try {
+                    code = p.exitValue();
+                } catch (Throwable ignored) {
+                }
+                recProcs.remove(role);
+                Log.e(TAG, "screenrecord role=" + role + " exited immediately code=" + code);
+                return -1;
+            }
+            Log.i(TAG, "screenrecord started role=" + role + " id=" + id + " pid=" + readRecordPid(role));
+            return 0;
+        } catch (Throwable t) {
+            Log.e(TAG, "startScreenRecord failed role=" + role, t);
+            return -1;
+        }
+    }
+
+    /** 停止并等待 screenrecord 写完 MP4；返回退出码，-1 异常。 */
+    @Override
+    public int stopScreenRecord(int role) {
+        if (role != ROLE_MAIN && role != ROLE_SUB) return -1;
+        int code = stopScreenRecordLocked(role);
+        if (code == -2) return -1;
+        Log.i(TAG, "screenrecord stopped role=" + role + " code=" + code);
+        return code;
+    }
+
+    /**
+     * 向 screenrecord 发送 SIGINT（它靠 SIGINT 收尾写 moov），并最多等 6 秒。
+     * 返回退出码；无进程返回 -1；异常/强杀未退返回 -2。
+     */
+    private int stopScreenRecordLocked(int role) {
+        Process p = recProcs.remove(role);
+        if (p == null) return -1;
+        if (!p.isAlive()) {
+            try {
+                return p.exitValue();
+            } catch (Throwable ignored) {
+                return -1;
+            }
+        }
+        try {
+            long pid = readRecordPid(role);
+            if (pid > 0) {
+                Process k = new ProcessBuilder("/system/bin/kill", "-2",
+                        String.valueOf(pid)).start();
+                k.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (!p.waitFor(6, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroy();
+                if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                    return -2;
+                }
+            }
+            return p.exitValue();
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            p.destroy();
+            return -2;
+        } catch (Throwable t) {
+            return -2;
+        }
+    }
+
+    @Override
+    public ParcelFileDescriptor openRecordFile(int role) {
+        if (role != ROLE_MAIN && role != ROLE_SUB) {
+            throw new IllegalArgumentException("bad role " + role);
+        }
+        try {
+            return ParcelFileDescriptor.open(new File(recordPath(role)),
+                    ParcelFileDescriptor.MODE_READ_ONLY);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public synchronized void deleteRecordFiles() {
+        for (int role : new int[]{ROLE_MAIN, ROLE_SUB}) {
+            if (recProcs.get(role) != null) stopScreenRecordLocked(role);
+            File f = new File(recordPath(role));
+            if (f.exists()) f.delete();
+            File pf = new File(recordPidPath(role));
+            if (pf.exists()) pf.delete();
+        }
+    }
     public ParcelFileDescriptor capture(int role) {
         if (role != ROLE_MAIN && role != ROLE_SUB) {
             throw new IllegalArgumentException("bad role " + role);
@@ -379,3 +544,4 @@ public final class CaptureService extends ICapture.Stub {
         }
     }
 }
+

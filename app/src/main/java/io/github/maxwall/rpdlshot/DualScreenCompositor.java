@@ -68,6 +68,8 @@ final class DualScreenCompositor {
         boolean outputDone;
         boolean hasFrame;
         long lastPtsUs = -1;
+        /** 该路帧间隔：主屏 30fps≈33.3ms，副屏（code-32 截帧编码）10fps=100ms。 */
+        long frameIntervalUs = 33_333L;
         final float[] texMatrix = new float[16];
         final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         int texId;
@@ -182,8 +184,8 @@ final class DualScreenCompositor {
             int lastReported = -1;
             for (int i = 0; i < totalFrames; i++) {
                 long targetUs = (long) i * frameIntervalUs;
-                advanceTo(main, targetUs, frameIntervalUs);
-                advanceTo(sub, targetUs, frameIntervalUs);
+                advanceTo(main, targetUs);
+                advanceTo(sub, targetUs);
                 drawFrame(targetUs * 1000L);
                 int pct = (int) ((i + 1) * 100L / totalFrames);
                 if (pct != lastReported) {
@@ -394,6 +396,7 @@ final class DualScreenCompositor {
         int h = format.getInteger(MediaFormat.KEY_HEIGHT);
         s.width = w;
         s.height = h;
+        s.frameIntervalUs = isSubResolution(s) ? 100_000L : 33_333L;
 
         int[] tex = new int[1];
         GLES20.glGenTextures(1, tex, 0);
@@ -414,13 +417,56 @@ final class DualScreenCompositor {
         }, mainHandler);
         s.surface = new Surface(s.holder.st);
 
-        format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        s.decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
-        s.decoder.configure(format, s.surface, null, 0);
-        s.decoder.start();
+        s.decoder = startDecoder(format, s.surface, name);
         Log.i(TAG, "decoder " + name + " " + w + "x" + h + " dur=" + (s.durationUs / 1000) + "ms");
         return s;
+    }
+
+    /**
+     * code-20261223-33：本机主屏 1920×1080 的 screenrecord 流在本系统硬解上 configure 即失败
+     * （QC2V4l2Driver coded.size err -22），副屏 1280×960 硬解正常；这里硬解失败时自动回退
+     * c2.android.avc.decoder 软件解码，保证双屏合成可完成。
+     */
+    private MediaCodec startDecoder(MediaFormat format, Surface surface, String name) throws IOException {
+        String mime = format.getString(MediaFormat.KEY_MIME);
+        final int colorSurface = MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface;
+
+        MediaFormat f1 = new MediaFormat(format);
+        f1.setInteger(MediaFormat.KEY_COLOR_FORMAT, colorSurface);
+        try {
+            MediaCodec dec = MediaCodec.createDecoderByType(mime);
+            try {
+                dec.configure(f1, surface, null, 0);
+                dec.start();
+                return dec;
+            } catch (RuntimeException e) {
+                try { dec.release(); } catch (Throwable ignored) {}
+                throw e;
+            }
+        } catch (RuntimeException e) {
+            Log.e(TAG, "硬解启动失败(" + name + ")，回退软件解码");
+        }
+
+        String[] sw = {"c2.android.avc.decoder", "OMX.google.h264.decoder"};
+        for (String codecName : sw) {
+            try {
+                MediaCodec dec = MediaCodec.createByCodecName(codecName);
+                try {
+                    MediaFormat f3 = new MediaFormat(format);
+                    f3.setInteger(MediaFormat.KEY_COLOR_FORMAT, colorSurface);
+                    dec.configure(f3, surface, null, 0);
+                    dec.start();
+                    Log.e(TAG, "软件解码就绪(" + name + "): " + codecName);
+                    return dec;
+                } catch (RuntimeException e) {
+                    try { dec.release(); } catch (Throwable ignored) {}
+                    throw e;
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "软件解码不可用: " + codecName);
+            }
+        }
+        throw new IOException("decoder start failed for " + name);
     }
 
     /** 取下一帧并更新 OES 纹理；返回该帧 PTS(us)，无帧/结束返回 NO_FRAME。 */
@@ -502,15 +548,16 @@ final class DualScreenCompositor {
         }
     }
 
-    /** 把该流推进到 targetUs 附近（允许最多超前约一帧，保证纹理有画面且不长时间落后）。 */
-    private void advanceTo(VideoStream s, long targetUs, long frameIntervalUs) throws IOException {
+    /** 把该流推进到 targetUs 附近（按各流自己的帧间隔切换，主屏 30fps / 副屏 10fps 都能保持正确时点）。 */
+    private void advanceTo(VideoStream s, long targetUs) throws IOException {
         if (!s.hasFrame && !s.outputDone) {
             long p = decodeNext(s);
             if (p == NO_FRAME && s.outputDone) return;
         }
         int guard = 0;
+        long tolUs = s.frameIntervalUs * 9 / 10;
         while (!s.outputDone && s.hasFrame
-                && s.lastPtsUs + frameIntervalUs / 2 < targetUs
+                && s.lastPtsUs + tolUs < targetUs
                 && guard++ < 300) {
             long p = decodeNext(s);
             if (p == NO_FRAME) {

@@ -3,6 +3,8 @@ package io.github.maxwall.rpdlshot;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
@@ -12,13 +14,14 @@ import android.util.Log;
 import java.io.IOException;
 
 /**
- * 带壳上下屏录屏核心（code-20261223-29：双屏硬录 + 停止后合成）。
+ * 带壳上下屏录屏核心（code-20261223-32：主屏硬录 + 副屏低频截帧 + 停止后合成）。
  *
- * 录屏阶段：不再每次抓屏/合成/编码，只经 Shizuku 拉起两路系统原生 screenrecord
- *   （主屏 1920×1080、副屏 1280×960，各自硬编 30fps），App 进程只做计时，
- *   尽量不影响游戏帧率。
- * 停止阶段：向 screenrecord 发 SIGINT 等它们写好 MP4；再交给 DualScreenCompositor
- *   解码两路原始视频、套当前外壳模板逐帧合成，输出 2576×3172（本机硬件编码上限内、贴近 2768×3408 原画的同比例规格）H.264 30fps MP4。
+ * 录屏阶段：本机实测两路 screenrecord 同时跑会串屏（先启动的一路被另一块屏覆盖），
+ *   因此主屏继续用系统原生 screenrecord 硬件录制（1920×1080）；副屏改用 shell 侧
+ *   循环 screencap -p -d 保存 PNG 序列（8fps，约 50ms/帧），避免占用第二路录屏编码器，
+ *   也避免两路 screenrecord 互相污染。
+ * 停止阶段：把副屏 PNG 序列按时间戳编码成 1280×960 10fps 的 sub.mp4，与主屏时间轴对齐；
+ *   再交给 DualScreenCompositor 解码两路原始视频、套当前外壳模板逐帧合成，输出 2576×3172 H.264 30fps MP4。
  * 无音轨，最长 5 分钟。
  */
 final class ShellRecorder {
@@ -28,9 +31,10 @@ final class ShellRecorder {
     /** 视频输出尺寸：2768×3408 超出本机 H.264 硬件编码上限（4096×2160 面积/块率），改用同比例最大安全规格 2576×3172。 */
     static final int OUT_W = 2576;
     static final int OUT_H = 3172;
-    /** 原始双屏硬录码率（只影响 /data/local/tmp 临时 raw，不影响最终带壳文件）。 */
+    /** 原始主屏硬录码率（只影响 /data/local/tmp 临时 raw，不影响最终带壳文件）。 */
     private static final int BITRATE_MAIN = 12_000_000;
-    private static final int BITRATE_SUB = 8_000_000;
+    /** 副屏截帧帧率：越低越不影响游戏帧率；保存时按 10fps 时间轴编码并保持画面。 */
+    private static final int SUB_CAPTURE_FPS = 8;
     /** screenrecord 自身保护上限；应用在 5 分钟时主动停止。 */
     private static final int RECORD_TIME_LIMIT_SEC = 305;
     static final long MAX_DURATION_MS = 5 * 60 * 1000L;
@@ -106,12 +110,12 @@ final class ShellRecorder {
                 return;
             }
             svc = CaptureController.acquireService(ctx);
+            // code-20261223-32：先起副屏截帧（有预卷），再起主屏 screenrecord；两路不能同时跑 screenrecord
+            int rSub = svc.startSubFrames(SUB_CAPTURE_FPS, RECORD_TIME_LIMIT_SEC);
             int rMain = svc.startScreenRecord(CaptureService.ROLE_MAIN,
                     BITRATE_MAIN, RECORD_TIME_LIMIT_SEC);
-            int rSub = svc.startScreenRecord(CaptureService.ROLE_SUB,
-                    BITRATE_SUB, RECORD_TIME_LIMIT_SEC);
             if (rMain != 0 || rSub != 0) {
-                throw new IOException("screenrecord start failed: main=" + rMain + " sub=" + rSub);
+                throw new IOException("record start failed: main=" + rMain + " subFrames=" + rSub);
             }
             startElapsedMs = SystemClock.elapsedRealtime();
             if (listener != null) listener.onStarted();
@@ -135,25 +139,48 @@ final class ShellRecorder {
             progress = 0;
             Thread.interrupted(); // 清除停止时可能残留的中断标记
             final ICapture fsvc = svc;
-            // 两路并行发 SIGINT 并等退出，避免两路时长相差过大
+            final long stopAbs = SystemClock.elapsedRealtime();
+            final long mainStartAbs = fsvc.getRecordStartElapsedMs(CaptureService.ROLE_MAIN);
+            // 先停副屏截帧，再向主屏 screenrecord 发 SIGINT 等它写好 MP4
+            try {
+                fsvc.stopSubFrames();
+            } catch (Throwable t) {
+                Log.w(TAG, "stopSubFrames failed", t);
+            }
             Thread stopMain = new Thread(() -> stopRecorder(fsvc, CaptureService.ROLE_MAIN), "rpdl-stop-main");
-            Thread stopSub = new Thread(() -> stopRecorder(fsvc, CaptureService.ROLE_SUB), "rpdl-stop-sub");
             stopMain.start();
-            stopSub.start();
             try {
                 stopMain.join(8000);
-                stopSub.join(8000);
             } catch (InterruptedException ie) {
                 Thread.interrupted();
             }
             startElapsedMs = 0L;
 
             mainPfd = fsvc.openRecordFile(CaptureService.ROLE_MAIN);
-            subPfd = fsvc.openRecordFile(CaptureService.ROLE_SUB);
             final long mainLen = mainPfd.getStatSize();
+            if (mainLen <= 0) {
+                throw new IOException("main recording empty: " + mainLen);
+            }
+            long mainDurUs = probeDurationUs(mainPfd);
+            // code-20261223-33：probe 用的 dup 与原 fd 共享文件偏移，可能把读指针带到文件尾；
+            // 合成前重新打开一份主屏文件描述符，确保解码器从文件头读取。
+            closeQuietly(mainPfd);
+            mainPfd = fsvc.openRecordFile(CaptureService.ROLE_MAIN);
+            long mainDurMs = mainDurUs > 0 ? mainDurUs / 1000 : 0;
+            if (mainDurMs <= 0) {
+                // 兜底：个别封装未写 duration 时按墙钟减去固定启动开销估计
+                mainDurMs = Math.max(1000, stopAbs - mainStartAbs - 350);
+            }
+            long wallMainMs = Math.max(0, stopAbs - mainStartAbs);
+            long delayMs = Math.max(0, Math.min(1500, wallMainMs - mainDurMs));
+            int subRc = fsvc.buildSubVideo(delayMs, (int) Math.min(Integer.MAX_VALUE, mainDurMs));
+            if (subRc != 0) {
+                throw new IOException("sub video build failed: " + subRc);
+            }
+            subPfd = fsvc.openRecordFile(CaptureService.ROLE_SUB);
             final long subLen = subPfd.getStatSize();
-            if (mainLen <= 0 || subLen <= 0) {
-                throw new IOException("raw recording empty: main=" + mainLen + " sub=" + subLen);
+            if (subLen <= 0) {
+                throw new IOException("sub recording empty: " + subLen);
             }
             DualScreenCompositor compositor = new DualScreenCompositor(
                     ctx, color, mainPfd, subPfd, outputPfd.getFileDescriptor(),
@@ -203,6 +230,39 @@ final class ShellRecorder {
                 listener.onFinished(ok, message, ok ? outputUri : null, fileName);
             }
         }
+    }
+
+    /** 读取主屏原始 MP4 的视频时长（微秒）；失败返回 -1。使用 dup 的文件描述符，不影响后续合成读取。 */
+    private static long probeDurationUs(ParcelFileDescriptor pfd) {
+        ParcelFileDescriptor dup = null;
+        MediaExtractor ex = new MediaExtractor();
+        try {
+            dup = ParcelFileDescriptor.dup(pfd.getFileDescriptor());
+            ex.setDataSource(dup.getFileDescriptor());
+            for (int i = 0; i < ex.getTrackCount(); i++) {
+                MediaFormat f = ex.getTrackFormat(i);
+                String mime = f.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("video/")) {
+                    if (f.containsKey(MediaFormat.KEY_DURATION)) {
+                        return f.getLong(MediaFormat.KEY_DURATION);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "probeDurationUs failed", t);
+        } finally {
+            try {
+                ex.release();
+            } catch (Throwable ignored) {
+            }
+            if (dup != null) {
+                try {
+                    dup.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return -1L;
     }
 
     private static void stopRecorder(ICapture svc, int role) {

@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261223-31";
+    static final String CODE = "20261223-33";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "界面回到 v1.7.1；录屏入口隐藏到左上 rpdlshot 标题点击弹出新录屏悬浮球（计时/合成进度）；合成修复上下屏流错位与帧同步";
+    static final String NOTE = "修复停止录屏后合成失败（主屏硬解 configure 失败时自动回退软件解码；probe 后重开主屏 fd）；录屏胶囊去掉 FLAG_SECURE 避免成品顶部出现黑块，并迁移旧圆球坐标到新胶囊默认位；其余沿用 code-32：主屏 screenrecord + 副屏 screencap 截帧、立即截图位置恢复、132×52dp 低透明度录屏胶囊";
 
     private BuildStamp() {
     }

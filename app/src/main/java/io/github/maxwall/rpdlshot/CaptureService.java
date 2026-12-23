@@ -1,16 +1,26 @@
 package io.github.maxwall.rpdlshot;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.util.Log;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
@@ -326,6 +336,14 @@ public final class CaptureService extends ICapture.Stub {
 
     private final Map<Integer, Process> recProcs = new java.util.concurrent.ConcurrentHashMap<>();
 
+    // code-20261223-32：本机同时开两路 screenrecord 会串屏，副屏改为独立截帧序列 + 停止后编码。
+    private static final String SUB_FRAME_DIR = "/data/local/tmp/rpdl_subframes";
+    private static final String SUB_MP4_PATH = "/data/local/tmp/rpdl_rec_sub.mp4";
+    private volatile long mainStartAbsMs = 0L;
+    private volatile long subStartAbsMs = 0L;
+    private volatile boolean subFrameRunning = false;
+    private Thread subFrameThread = null;
+
     private static String recordPath(int role) {
         return role == ROLE_MAIN ? "/data/local/tmp/rpdl_rec_main.mp4"
                 : "/data/local/tmp/rpdl_rec_sub.mp4";
@@ -361,6 +379,9 @@ public final class CaptureService extends ICapture.Stub {
             int prev = stopScreenRecordLocked(role);
             if (prev == -2) return -1;
             final String id = resolveDisplayId(role);
+            if (role == ROLE_MAIN) {
+                mainStartAbsMs = SystemClock.elapsedRealtime();
+            }
             File out = new File(recordPath(role));
             if (out.exists()) out.delete();
             File pidFile = new File(recordPidPath(role));
@@ -478,7 +499,228 @@ public final class CaptureService extends ICapture.Stub {
     }
 
     @Override
+    public long getRecordStartElapsedMs(int role) {
+        if (role == ROLE_MAIN) return mainStartAbsMs;
+        if (role == ROLE_SUB) return subStartAbsMs;
+        return 0L;
+    }
+
+    /**
+     * code-20261223-32：副屏改用非并发截帧。
+     * 本机实测主/副屏同时跑 screenrecord 时，先启动的一路会被另一块屏的内容覆盖（串屏/错位），
+     * 而主屏 screenrecord 与副屏 screencap 可以并存且互不污染。这里在 shell 侧循环执行
+     * {@code screencap -p -d <副屏>} 保存 PNG 序列（约 fps 帧/秒，文件名带相对起始毫秒），
+     * 录屏期间只做截屏编码，不占用屏幕录制编码器。
+     */
+    @Override
+    public synchronized int startSubFrames(int fps, int timeLimitSec) {
+        stopSubFrames();
+        try {
+            final String id = resolveDisplayId(ROLE_SUB);
+            final File dir = new File(SUB_FRAME_DIR);
+            deleteRecursive(dir);
+            if (!dir.mkdirs() && !dir.isDirectory()) {
+                Log.e(TAG, "create sub frames dir failed: " + SUB_FRAME_DIR);
+                return -1;
+            }
+            final int intervalMs = Math.max(50, 1000 / Math.max(1, fps));
+            subStartAbsMs = SystemClock.elapsedRealtime();
+            subFrameRunning = true;
+            Thread t = new Thread(() -> {
+                int seq = 0;
+                long endAt = subStartAbsMs + timeLimitSec * 1000L;
+                while (subFrameRunning) {
+                    long t0 = SystemClock.elapsedRealtime();
+                    if (t0 >= endAt) break;
+                    long dt = t0 - subStartAbsMs;
+                    File f = new File(dir, String.format(Locale.US, "f_%05d_%08d.png", seq, dt));
+                    Process p = null;
+                    try {
+                        ProcessBuilder pb = new ProcessBuilder(
+                                "/system/bin/screencap", "-p", "-d", id);
+                        pb.redirectError(new File("/dev/null"));
+                        p = pb.start();
+                        try (InputStream in = new BufferedInputStream(p.getInputStream());
+                             OutputStream out = new FileOutputStream(f)) {
+                            byte[] buf = new byte[64 * 1024];
+                            int n;
+                            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                        }
+                        boolean exited = p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+                        if (!exited || p.exitValue() != 0 || f.length() < 1000) {
+                            if (!exited) p.destroy();
+                            f.delete();
+                        } else {
+                            seq++;
+                        }
+                    } catch (Throwable e) {
+                        if (p != null) p.destroy();
+                        f.delete();
+                        if (e instanceof InterruptedException) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                    long spent = SystemClock.elapsedRealtime() - t0;
+                    long sleep = intervalMs - spent;
+                    if (sleep > 0) {
+                        try {
+                            Thread.sleep(sleep);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                }
+                Log.i(TAG, "sub frames finished count=" + seq);
+            }, "rpdl-subframes");
+            t.setDaemon(true);
+            subFrameThread = t;
+            t.start();
+            Log.i(TAG, "sub frames started fps=" + fps + " intervalMs=" + intervalMs + " id=" + id);
+            return 0;
+        } catch (Throwable t) {
+            subFrameRunning = false;
+            Log.e(TAG, "startSubFrames failed", t);
+            return -1;
+        }
+    }
+
+    @Override
+    public void stopSubFrames() {
+        subFrameRunning = false;
+        Thread t = subFrameThread;
+        subFrameThread = null;
+        if (t != null) {
+            try {
+                t.join(2500);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * 把副屏 PNG 序列按时间戳编码成 10fps 的 /data/local/tmp/rpdl_rec_sub.mp4，时间轴与主屏 MP4 对齐：
+     * 主屏 MP4 t=0 对应墙钟 (mainStartAbsMs + mainFirstFrameDelayMs)，
+     * 副屏从 subStartAbsMs 起算，因此偏移 M = (mainStartAbsMs - subStartAbsMs) + mainFirstFrameDelayMs。
+     */
+    @Override
+    public int buildSubVideo(long mainFirstFrameDelayMs, int durationMs) {
+        ParcelFileDescriptor outPfd = null;
+        VideoEncoder enc = null;
+        Bitmap current = null;
+        try {
+            File[] raw = new File(SUB_FRAME_DIR).listFiles((d, name) -> name.endsWith(".png"));
+            if (raw == null || raw.length == 0) {
+                Log.e(TAG, "buildSubVideo: no png frames");
+                return -2;
+            }
+            final List<long[]> list = new ArrayList<>(); // [dtMs, order]
+            final Map<Long, File> byOrder = new HashMap<>();
+            Pattern pat = Pattern.compile("f_(\\d+)_(\\d+)\\.png");
+            for (File f : raw) {
+                Matcher m = pat.matcher(f.getName());
+                if (!m.matches()) continue;
+                long seq = Long.parseLong(m.group(1));
+                long dt = Long.parseLong(m.group(2));
+                list.add(new long[]{dt, seq});
+                byOrder.put(seq, f);
+            }
+            if (list.isEmpty()) return -2;
+            list.sort((a, b) -> Long.compare(a[0], b[0]));
+            long M = (mainStartAbsMs - subStartAbsMs) + mainFirstFrameDelayMs;
+            int start = 0;
+            for (int i = 0; i < list.size(); i++) {
+                if (list.get(i)[0] <= M) start = i;
+                else break;
+            }
+            long baseDt = M;
+            if (list.get(start)[0] > M) baseDt = list.get(start)[0];
+            int outDurMs = durationMs;
+            if (outDurMs <= 0) {
+                long last = list.get(list.size() - 1)[0];
+                outDurMs = (int) Math.max(0, last - baseDt);
+            }
+            File out = new File(SUB_MP4_PATH);
+            if (out.exists()) out.delete();
+            outPfd = ParcelFileDescriptor.open(out,
+                    ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_TRUNCATE
+                            | ParcelFileDescriptor.MODE_READ_WRITE);
+            final int subFps = 10;
+            enc = new VideoEncoder(SUB_W, SUB_H, subFps, 8_000_000, outPfd.getFileDescriptor());
+            enc.start();
+
+            current = BitmapFactory.decodeFile(byOrder.get(list.get(start)[1]).getAbsolutePath());
+            if (current == null) {
+                Log.e(TAG, "buildSubVideo: decode first frame failed");
+                enc.release();
+                return -3;
+            }
+            if (current.getWidth() != SUB_W || current.getHeight() != SUB_H) {
+                Log.e(TAG, "buildSubVideo: unexpected frame size "
+                        + current.getWidth() + "x" + current.getHeight());
+                current.recycle();
+                enc.release();
+                return -4;
+            }
+            int idx = start;
+            long lastTick = (long) outDurMs * subFps / 1000L;
+            for (long k = 0; k <= lastTick; k++) {
+                long tMs = k * 1000L / subFps;
+                while (idx + 1 < list.size() && (list.get(idx + 1)[0] - baseDt) <= tMs) {
+                    idx++;
+                    Bitmap next = BitmapFactory.decodeFile(byOrder.get(list.get(idx)[1]).getAbsolutePath());
+                    if (next != null && next.getWidth() == SUB_W && next.getHeight() == SUB_H) {
+                        current.recycle();
+                        current = next;
+                    } else if (next != null) {
+                        next.recycle();
+                    }
+                }
+                enc.encodeFrame(current, tMs * 1_000_000L);
+            }
+            boolean ok = enc.finish();
+            enc = null;
+            current.recycle();
+            current = null;
+            outPfd.close();
+            outPfd = null;
+            Log.i(TAG, "buildSubVideo ok=" + ok + " frames=" + (lastTick + 1)
+                    + " offsetM=" + M + " durMs=" + outDurMs + " png=" + list.size());
+            return ok ? 0 : -5;
+        } catch (Throwable t) {
+            Log.e(TAG, "buildSubVideo failed", t);
+            try {
+                if (enc != null) enc.release();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (current != null) current.recycle();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (outPfd != null) outPfd.close();
+            } catch (Throwable ignored) {
+            }
+            return -6;
+        }
+    }
+
+    private static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null) {
+                for (File k : kids) deleteRecursive(k);
+            }
+        }
+        f.delete();
+    }
+
+    @Override
     public synchronized void deleteRecordFiles() {
+        stopSubFrames();
         for (int role : new int[]{ROLE_MAIN, ROLE_SUB}) {
             if (recProcs.get(role) != null) stopScreenRecordLocked(role);
             File f = new File(recordPath(role));
@@ -486,6 +728,9 @@ public final class CaptureService extends ICapture.Stub {
             File pf = new File(recordPidPath(role));
             if (pf.exists()) pf.delete();
         }
+        File subMp4 = new File(SUB_MP4_PATH);
+        if (subMp4.exists()) subMp4.delete();
+        deleteRecursive(new File(SUB_FRAME_DIR));
     }
     public ParcelFileDescriptor capture(int role) {
         if (role != ROLE_MAIN && role != ROLE_SUB) {

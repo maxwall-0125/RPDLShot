@@ -29,13 +29,14 @@ import android.widget.Toast;
 import androidx.core.content.ContextCompat;
 
 /**
- * code-20261223-31：独立录屏悬浮球。
+ * code-20261223-32：独立录屏悬浮胶囊（长条形，52dp 高 × 132dp 宽）。
  *
- * 由主界面左上角 rpdlshot 标题点击显示/隐藏，样式尺寸（52dp）、贴边吸附与透明度规则
- * （贴边 10% / 中部 50%）与原截图悬浮球保持一致。
- * 空闲：红点 + REC；录制中：红点 + mm:ss 计时；停止合成中：环形进度 + 百分比。
+ * 由主界面左上角 rpdlshot 标题点击显示/隐藏，高度/吸附规则与原截图悬浮球一致；
+ * 透明度进一步降低（贴边 6% / 中部 30%），长条布局把录屏时间放大显示。
+ * 空闲：红点 + REC；录制中：红点 + mm:ss 计时；停止合成中：环形进度 + 合成百分比。
  * 单击开始/停止带壳录屏；拖动后松手贴边吸附并持久化位置。
- * 悬浮窗带 FLAG_SECURE，避免球本身被 screenrecord 录进成品视频。
+ * 悬浮窗不加 FLAG_SECURE：本机实测 FLAG_SECURE 悬浮窗会被 screenrecord 录成黑色矩形，
+ * 去掉后录屏中只保留低透明度的胶囊本身，避免成品视频出现黑块。
  */
 public class RecordBallService extends Service {
 
@@ -45,9 +46,10 @@ public class RecordBallService extends Service {
     private static final String KEY_X = "rec_ball_x";
     private static final String KEY_Y = "rec_ball_y";
 
-    private static final int SIZE_DP = 52;
-    private static final float ALPHA_DOCKED = 0.10f;
-    private static final float ALPHA_NORMAL = 0.50f;
+    private static final int HEIGHT_DP = 52;
+    private static final int WIDTH_DP = 132;
+    private static final float ALPHA_DOCKED = 0.06f;
+    private static final float ALPHA_NORMAL = 0.30f;
     private static final int DOCK_EDGE_DP = 16;
     private static final int SNAP_EDGE_DP = 48;
 
@@ -150,18 +152,23 @@ public class RecordBallService extends Service {
     // ---------------- 悬浮球 ----------------
 
     private void addBall() {
-        int size = dp(SIZE_DP);
+        int w = dp(WIDTH_DP);
+        int h = dp(HEIGHT_DP);
         ball = new RecordBallView(this);
         ballParams = new WindowManager.LayoutParams(
-                size, size,
+                w, h,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-                        | WindowManager.LayoutParams.FLAG_SECURE,
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
         ballParams.gravity = Gravity.TOP | Gravity.START;
 
+        // code-20261223-32/33：录屏球从 52dp 圆球改为 132×52dp 长条胶囊后，旧版保存的圆心坐标不再适用，
+        // 首次升级时清掉旧坐标，回到默认贴左 40% 位置。
+        if (!prefs.getBoolean("rec_ball_capsule_v1", false)) {
+            prefs.edit().remove(KEY_X).remove(KEY_Y).putBoolean("rec_ball_capsule_v1", true).apply();
+        }
         int savedX = prefs.getInt(KEY_X, -1);
         int savedY = prefs.getInt(KEY_Y, -1);
         if (savedX >= 0 && savedY >= 0) {
@@ -243,9 +250,10 @@ public class RecordBallService extends Service {
         if (ballParams == null) {
             return;
         }
-        int size = ballParams.width;
-        int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - size);
-        int maxY = Math.max(0, getResources().getDisplayMetrics().heightPixels - size);
+        int w = ballParams.width;
+        int h = ballParams.height;
+        int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - w);
+        int maxY = Math.max(0, getResources().getDisplayMetrics().heightPixels - h);
         if (ballParams.x < 0) ballParams.x = 0;
         if (ballParams.y < 0) ballParams.y = 0;
         if (ballParams.x > maxX) ballParams.x = maxX;
@@ -253,8 +261,8 @@ public class RecordBallService extends Service {
     }
 
     private void dockToEdge() {
-        int size = ballParams.width;
-        int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - size);
+        int w = ballParams.width;
+        int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - w);
         int snap = dp(SNAP_EDGE_DP);
         if (ballParams.x <= snap) {
             ballParams.x = 0;
@@ -269,13 +277,13 @@ public class RecordBallService extends Service {
         applyDockAlpha();
     }
 
-    /** 与原截图悬浮球完全一致的透明度规则：贴边 10%，中部 50%。 */
+    /** 与原截图悬浮球一致的贴边吸附规则，透明度进一步降低：贴边 6%，中部 30%。 */
     private void applyDockAlpha() {
         if (ball == null) {
             return;
         }
-        int size = ballParams.width;
-        int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - size);
+        int w = ballParams.width;
+        int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - w);
         int edge = dp(DOCK_EDGE_DP);
         boolean docked = ballParams.x <= edge || ballParams.x >= maxX - edge;
         ball.setAlpha(docked ? ALPHA_DOCKED : ALPHA_NORMAL);
@@ -415,7 +423,7 @@ public class RecordBallService extends Service {
             ring.setStrokeCap(Paint.Cap.ROUND);
             text.setColor(0xFFF2F7FA);
             text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextAlign(Paint.Align.LEFT);
         }
 
         void setState(int s, long ms, int p) {
@@ -436,49 +444,59 @@ public class RecordBallService extends Service {
         protected void onDraw(Canvas c) {
             float w = getWidth();
             float h = getHeight();
-            float cx = w / 2f;
             float cy = h / 2f;
-            float r = Math.min(w, h) / 2f - dp(0.5f);
-
-            c.drawCircle(cx, cy, r, fill);
-            c.drawCircle(cx, cy, r, stroke);
+            float r = h / 2f - dp(0.5f);
+            android.graphics.RectF box = new android.graphics.RectF(
+                    dp(0.5f), dp(0.5f), w - dp(0.5f), h - dp(0.5f));
+            c.drawRoundRect(box, r, r, fill);
+            c.drawRoundRect(box, r, r, stroke);
 
             if (state == STATE_SAVING) {
-                float rr = Math.min(w, h) / 2f - dp(5f);
-                ring.setAlpha(70);
-                c.drawCircle(cx, cy, rr, ring); // 暗色底环
+                float ringCx = dp(18f);
+                float rr = dp(8.5f);
+                ring.setAlpha(55);
+                c.drawCircle(ringCx, cy, rr, ring);
                 ring.setAlpha(255);
                 float sweep = Math.max(8f, 360f * Math.max(0, Math.min(100, progress)) / 100f);
-                android.graphics.RectF oval = new android.graphics.RectF(cx - rr, cy - rr, cx + rr, cy + rr);
+                android.graphics.RectF oval = new android.graphics.RectF(
+                        ringCx - rr, cy - rr, ringCx + rr, cy + rr);
                 c.drawArc(oval, -90f, sweep, false, ring);
-                text.setTextSize(dp(10.5f));
-                String s = progress + "%";
+                text.setTextSize(dp(13f));
+                text.setColor(0xFFF2F7FA);
+                text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+                String s = "合成 " + progress + "%";
                 Paint.FontMetrics fm = text.getFontMetrics();
-                c.drawText(s, cx, cy - (fm.ascent + fm.descent) / 2f, text);
+                c.drawText(s, dp(32f), cy - (fm.ascent + fm.descent) / 2f, text);
                 return;
             }
 
-            float dotY = cy - dp(8f);
+            float dotX = dp(16f);
             if (state == STATE_PREPARING) {
                 dot.setAlpha((int) (120 + 135 * (0.5f + 0.5f * Math.sin(System.currentTimeMillis() / 180.0))));
             } else {
                 dot.setAlpha(255);
             }
-            c.drawCircle(cx, dotY, dp(2.9f), dot);
+            c.drawCircle(dotX, cy, dp(3.2f), dot);
 
             String label;
             if (state == STATE_RECORDING) {
                 label = format(elapsedMs);
-                text.setTextSize(dp(11f));
+                text.setTextSize(dp(18f));
+                text.setColor(0xFFFFFFFF);
+                text.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
             } else if (state == STATE_PREPARING) {
-                label = "···";
-                text.setTextSize(dp(12f));
+                label = "准备中";
+                text.setTextSize(dp(13f));
+                text.setColor(0xFFDCEBF2);
+                text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             } else {
                 label = "REC";
-                text.setTextSize(dp(10f));
+                text.setTextSize(dp(13.5f));
+                text.setColor(0xFFDCEBF2);
+                text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             }
             Paint.FontMetrics fm = text.getFontMetrics();
-            c.drawText(label, cx, cy + dp(5.5f) - (fm.ascent + fm.descent) / 2f, text);
+            c.drawText(label, dp(29f), cy - (fm.ascent + fm.descent) / 2f, text);
         }
 
         private static String format(long ms) {

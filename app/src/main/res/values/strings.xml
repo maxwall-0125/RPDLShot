@@ -22,13 +22,22 @@
     </string-array>
 
     <string name="frame_switch">Shell frame composite (extra *_frame.png)</string>
+    <string name="frame_switch_main">Generate shell frame</string>
+    <string name="frame_switch_sub">Uses real shell template</string>
     <string name="frame_hint">Both-screens only: adds _frame.png; originals kept.</string>
     <string name="frame_only_switch">Keep only the shell frame (skip raw _main/_sub)</string>
+    <string name="frame_only_switch_main">Save frame only</string>
+    <string name="frame_only_switch_sub">Keeps no raw screen images</string>
     <string name="frame_only_hint">Both-screens + shell on only; originals restored on failure.</string>
 
     <string name="color_label">Shell color</string>
     <string name="color_soon">Coming soon</string>
     <string name="color_hint">Both-screens + shell on only; affects _frame.png only.</string>
+    <string name="color_hint_need">Needs Both screens + shell on</string>
+    <string name="color_hint_ok">Affects shell frame only</string>
+    <string name="about_entry">About</string>
+    <string name="about_title">About &amp; updates</string>
+    <string name="dialog_close">Close</string>
     <string-array name="colors">
         <item>Gray</item>
         <item>Black</item>
@@ -38,6 +47,8 @@
     </string-array>
 
     <string name="ball_switch">Floating ball (capture in game)</string>
+    <string name="ball_switch_main">In-game floating ball</string>
+    <string name="ball_switch_sub">One-tap quick capture</string>
     <string name="overlay_hint">Needs overlay permission; drag, tap to capture, long-press for modes.</string>
     <string name="overlay_manual">Please enable the overlay permission in system settings.</string>
     <string name="overlay_need">“Display over other apps” permission is required. Enable it in system settings and retry.</string>
@@ -48,9 +59,14 @@
     <string name="ball_notif_text">Tap to capture · long-press for modes</string>
 
     <string name="sound_switch">Success sound</string>
+    <string name="sound_switch_main">Capture sound</string>
     <string name="capture_now">Capture now</string>
 
     <string name="tile_section">Quick settings tile</string>
+    <string name="hint_label">Quick tips</string>
+    <string name="hint_tile_short">Pull down Quick Settings → Edit → add “Dual Shot” tile</string>
+    <string name="hint_save_to">Saved to</string>
+    <string name="path_copied">Save path copied</string>
     <string name="tile_hint">Swipe down → Edit, drag “Dual Shot” into the quick settings bar.</string>
 
     <string name="save_dir_hint">Saved to Pictures/RPDLShot, named _main / _sub / _frame.</string>
@@ -78,9 +94,9 @@
 
     <!-- In-app update -->
     <string name="update_section">Update</string>
-    <string name="update_auto_switch">Check for updates automatically</string>
+    <string name="update_auto_switch">Auto check</string>
     <string name="update_check_button">Check for updates</string>
-    <string name="update_version_label">Current version: %1$s</string>
+    <string name="update_version_label">Version %1$s</string>
     <string name="update_latest">You are on the latest version.</string>
     <string name="update_new_title">New version available: %1$s</string>
     <string name="update_now">Update now</string>

@@ -20,6 +20,7 @@ import android.util.Log;
 
 import java.io.BufferedOutputStream;
 import java.io.EOFException;
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
@@ -151,12 +152,13 @@ public final class CaptureController {
     }
 
     private static Shizuku.UserServiceArgs buildArgs(Context ctx) {
-        // version 绑定应用 versionCode：APK 覆盖升级后 version 变化，Shizuku 会销毁旧常驻 :capture
-        // 进程并按新 dex 重新拉起，避免旧进程一直跑升级前的旧代码。
+        // version 绑定“versionCode + 内部改动代码”：覆盖升级后 version 变化，Shizuku 会销毁旧常驻 :capture
+        // 进程并按新 dex 重新拉起，避免旧进程一直跑升级前的旧代码（内部预览版 versionCode 未变也要生效）。
+        int serviceVersion = (BuildConfig.VERSION_CODE * 31 + BuildStamp.CODE.hashCode()) & 0x7fffffff;
         return new Shizuku.UserServiceArgs(new ComponentName(ctx, CaptureService.class))
                 .daemon(true)
                 .processNameSuffix("capture")
-                .version(BuildConfig.VERSION_CODE);
+                .version(serviceVersion);
     }
 
     /** 供 Activity 注册授权结果监听。 */
@@ -223,7 +225,6 @@ public final class CaptureController {
         final Shizuku.UserServiceArgs args = buildArgs(ctx);
 
         WORKERS.execute(() -> {
-            final long t0 = System.currentTimeMillis();
             boolean success = false;
             int saved = 0;
             String resultMsg = null;
@@ -231,7 +232,6 @@ public final class CaptureController {
             Uri shareUri = null;
             try {
                 service = cachedService;
-                final boolean fresh = service == null;
                 if (service == null) {
                     final CompletableFuture<ICapture> ready = new CompletableFuture<>();
                     final ServiceConnection conn = new ServiceConnection() {
@@ -250,10 +250,7 @@ public final class CaptureController {
                     service = ready.get(12, TimeUnit.SECONDS);
                     cachedService = service;
                 }
-                final long tBind = System.currentTimeMillis();
                 final ICapture svc = service;
-                Log.i(TAG, "perf: bind/reuse=" + (tBind - t0) + "ms"
-                        + (fresh ? " (fresh)" : " (cached)"));
 
                 // 磁贴路径：先收起通知栏 / QS 面板，再留足收起动画时间（约 300ms），避免面板被截进图里
                 if (collapseFirst) {
@@ -270,16 +267,13 @@ public final class CaptureController {
                 final boolean frameEnabled = ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_FRAME, true);
                 final boolean frameOnly = ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_FRAME_ONLY, false);
                 final int frameColor = getColor(ctx);
-                final Future<Bitmap> frameBaseF = (mode == MODE_BOTH && frameEnabled)
-                        ? SAVERS.submit(() -> FrameComposer.prepareMutableBase(ctx, frameColor))
-                        : null;
 
                 final String stamp = new SimpleDateFormat("yyMMdd_HHmmss", Locale.getDefault())
                         .format(new Date());
                 final Future<Bitmap> mainF =
-                        mode == MODE_SUB ? null : WORKERS.submit(() -> shot(svc, CaptureService.ROLE_MAIN));
+                        mode == MODE_SUB ? null : WORKERS.submit(() -> shot(ctx, svc, CaptureService.ROLE_MAIN));
                 final Future<Bitmap> subF =
-                        mode == MODE_MAIN ? null : WORKERS.submit(() -> shot(svc, CaptureService.ROLE_SUB));
+                        mode == MODE_MAIN ? null : WORKERS.submit(() -> shot(ctx, svc, CaptureService.ROLE_SUB));
 
                 // 两屏独立获取：任一屏失败/超时都不影响另一屏保存，避免“一屏失败、两屏全丢”
                 Bitmap main = null;
@@ -302,9 +296,6 @@ public final class CaptureController {
                         Log.e(TAG, "sub screen capture failed", e);
                     }
                 }
-                final long tShot = System.currentTimeMillis();
-                Log.i(TAG, "perf: shot both=" + (tShot - tBind) + "ms");
-
                 // 带壳合成与“仅保留带壳图”开关已在等待截图前读取，决定原图是否落盘
                 boolean bothScreensOk = main != null && sub != null;
                 // 双屏都成功且开启“带壳合成”才尝试合成。
@@ -326,30 +317,14 @@ public final class CaptureController {
                     }
                 }
 
-                // 取出提前拷贝好的带壳底图副本（通常此时早已完成）；本次用不上就回收
-                Bitmap preparedFrame = null;
-                if (frameBaseF != null) {
-                    try {
-                        preparedFrame = frameBaseF.get(400, TimeUnit.MILLISECONDS);
-                    } catch (Exception e) {
-                        Log.w(TAG, "prepared frame base unavailable", e);
-                    }
-                    if (!frameAttempted && preparedFrame != null) {
-                        try {
-                            preparedFrame.recycle();
-                        } catch (Exception ignored) {
-                        }
-                        preparedFrame = null;
-                    }
-                }
-
                 // 带壳图在当前线程合成并保存，同时原图在 SAVERS 线程池编码落盘，三张图互不排队。
+                // 合成直接复用按配色缓存的底图（屏幕框区域每次整块重画，框外不变），不再每次 copy 整张底图，
+                // 因此合成结果无法回收（它是缓存本身）。
                 boolean frameSaved = false;
                 Uri frameUri = null;
                 if (frameAttempted) {
-                    Bitmap frameBmp = null;
                     try {
-                        frameBmp = FrameComposer.compose(ctx, main, sub, frameColor, preparedFrame);
+                        Bitmap frameBmp = FrameComposer.compose(ctx, main, sub, frameColor, null);
                         if (frameBmp != null) {
                             // 五种底图资产均为无 alpha 的 RGB，合成结果为全不透明，按 RGB 直写（省去 940 万像素 alpha 检查）
                             frameUri = save(ctx, frameBmp, "R_" + stamp + "_frame", true);
@@ -357,21 +332,8 @@ public final class CaptureController {
                         }
                     } catch (Throwable t) {
                         Log.e(TAG, "frame compose/save failed", t);
-                    } finally {
-                        if (frameBmp != null) {
-                            try {
-                                frameBmp.recycle();
-                            } catch (Exception ignored) {
-                            }
-                        } else if (preparedFrame != null && !preparedFrame.isRecycled()) {
-                            try {
-                                preparedFrame.recycle();
-                            } catch (Exception ignored) {
-                            }
-                        }
                     }
                 }
-                final long tFrame = System.currentTimeMillis();
 
                 int savedCount = frameSaved ? 1 : 0;
                 Uri mainUri = null;
@@ -421,10 +383,6 @@ public final class CaptureController {
                 else shareUri = subUri;
 
                 success = saved > 0;
-                final long tEnd = System.currentTimeMillis();
-                Log.i(TAG, "perf: frame=" + (tFrame - tShot) + "ms save=" + (tEnd - tFrame)
-                        + "ms total=" + (tEnd - t0) + "ms saved=" + saved + " frameOnlyActive=" + frameOnlyActive
-                        + " thread=" + android.os.SystemClock.elapsedRealtimeNanos() / 1000000);
                 // 快门声在触发入口（按下瞬间）即已播放，这里不再重复响。
                 resultMsg = buildResultMessage(ctx, mode, saved, mainErr, subErr,
                         frameSaved, frameAttempted, frameOnlyActive && frameSaved);
@@ -488,7 +446,7 @@ public final class CaptureController {
      * 取一屏截图：向 :capture 服务要 raw 帧文件 PFD → 直接读入 direct buffer → 装进 Bitmap。
      * 读文件与装载各一次拷贝（旧实现经 ByteArrayOutputStream 增长 + toByteArray + direct.put 共 4 次拷贝）。
      */
-    private static Bitmap shot(ICapture service, int role) throws Exception {
+    private static Bitmap shot(Context ctx, ICapture service, int role) throws Exception {
         ParcelFileDescriptor pfd = service.capture(role);
         try (ParcelFileDescriptor.AutoCloseInputStream fis =
                      new ParcelFileDescriptor.AutoCloseInputStream(pfd)) {
@@ -517,7 +475,6 @@ public final class CaptureController {
             Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             // copyPixelsFromBuffer 的 native 路径要求 direct buffer；heap buffer 在此机型上装载会失败
             bmp.copyPixelsFromBuffer(direct);
-            Log.i(TAG, "shot role=" + role + " " + bmp.getWidth() + "x" + bmp.getHeight());
             return bmp;
         }
     }

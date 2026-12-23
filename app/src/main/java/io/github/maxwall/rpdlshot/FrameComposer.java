@@ -70,63 +70,25 @@ public final class FrameComposer {
         return compose(ctx, main, sub, COLOR_DEFAULT);
     }
 
-    /** 兼容旧调用：自行解码/拷贝底图。 */
+    /** 兼容旧调用。 */
     public static Bitmap compose(Context ctx, Bitmap main, Bitmap sub, int color) {
         return compose(ctx, main, sub, color, null);
     }
 
     /**
-     * 预拷贝底图可变副本：在等待 screencap（约 300ms）的同时于其它线程先把底图复制好，
-     * 合成时直接在其上绘制，把复制开销（约 20~35ms）移出截图关键路径。
-     * 返回的位图交给重载 compose(..., preparedFrame) 使用并由其/调用方回收；失败返回 null。
-     */
-    public static Bitmap prepareMutableBase(Context ctx, int color) {
-        int c = normalizeColor(color);
-        Bitmap base = getBaseFrame(ctx, c);
-        if (base == null && c != COLOR_DEFAULT) {
-            base = getBaseFrame(ctx, COLOR_DEFAULT);
-        }
-        if (base == null) {
-            return null;
-        }
-        try {
-            return base.copy(Bitmap.Config.ARGB_8888, true);
-        } catch (Throwable t) {
-            Log.w(TAG, "prepareMutableBase failed", t);
-            return null;
-        }
-    }
-
-    /**
-     * 预热：在后台提前解码当前配色底图并生成主/副屏反光贴图缓存，
-     * 把首次合成的底图解码（~40ms）与反光渲染（~25ms）移出截图关键路径。
-     */
-    public static void preload(Context ctx, int color) {
-        int c = normalizeColor(color);
-        Bitmap base = getBaseFrame(ctx, c);
-        if (base == null && c != COLOR_DEFAULT) {
-            base = getBaseFrame(ctx, COLOR_DEFAULT);
-        }
-        if (base == null) {
-            return;
-        }
-        float sx = base.getWidth() / BASE_W;
-        float sy = base.getHeight() / BASE_H;
-        getGlare(scaleBox(MAIN_BOX, sx, sy), true);
-        getGlare(scaleBox(SUB_BOX, sx, sy), false);
-    }
-
-    /**
      * 合成带壳图；任一截图为空或底图解码失败时返回 null（调用方降级为只保存原图）。
      *
-     * @param preparedFrame 可选的预拷贝底图副本（由 prepareMutableBase 在等截图期间生成）；为 null 时现场解码并拷贝
+     * 直接绘制在按配色缓存的底图上（屏幕框区域每次都会被截图完整覆盖，框外像素保持不变），
+     * 省去每次合成前 2768×3408 整张底图 copy（约 38MB 内存拷贝），也避免与 screencap 抢 CPU/内存带宽。
+     * 同一时刻只会有一次截图流程（CaptureController.BUSY 串行化），保存也是同步先拷走像素，不存在并发改写。
+     *
+     * @param preparedFrame 保留参数以兼容旧调用；传入非 null 时仍优先使用（调用方负责其生命周期）
      */
     public static Bitmap compose(Context ctx, Bitmap main, Bitmap sub, int color, Bitmap preparedFrame) {
         if (main == null || sub == null) {
             return null;
         }
         int c = normalizeColor(color);
-        // 拷贝一份可变副本在其上绘制；缓存的原始底图保持只读，不被污染。
         Bitmap frame = preparedFrame;
         if (frame == null) {
             Bitmap base = getBaseFrame(ctx, c);
@@ -134,10 +96,7 @@ public final class FrameComposer {
                 // 指定配色资产缺失/解码失败时回退到默认灰彩，保证仍能出图
                 base = getBaseFrame(ctx, COLOR_DEFAULT);
             }
-            if (base == null) {
-                return null;
-            }
-            frame = base.copy(Bitmap.Config.ARGB_8888, true);
+            frame = base;
         }
         if (frame == null) {
             return null;
@@ -178,12 +137,27 @@ public final class FrameComposer {
             return frame;
         } catch (Throwable t) {
             Log.e(TAG, "frame compose failed", t);
-            try {
-                frame.recycle();
-            } catch (Exception ignored) {
-            }
             return null;
         }
+    }
+
+    /**
+     * 预热：在后台提前解码当前配色底图并生成主/副屏反光贴图缓存，
+     * 把首次合成的底图解码（~40ms）与反光渲染（~25ms）移出截图关键路径。
+     */
+    public static void preload(Context ctx, int color) {
+        int c = normalizeColor(color);
+        Bitmap base = getBaseFrame(ctx, c);
+        if (base == null && c != COLOR_DEFAULT) {
+            base = getBaseFrame(ctx, COLOR_DEFAULT);
+        }
+        if (base == null) {
+            return;
+        }
+        float sx = base.getWidth() / BASE_W;
+        float sy = base.getHeight() / BASE_H;
+        getGlare(scaleBox(MAIN_BOX, sx, sy), true);
+        getGlare(scaleBox(SUB_BOX, sx, sy), false);
     }
 
     private static int normalizeColor(int color) {

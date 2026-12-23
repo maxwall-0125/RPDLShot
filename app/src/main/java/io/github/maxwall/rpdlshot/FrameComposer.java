@@ -142,6 +142,99 @@ public final class FrameComposer {
     }
 
     /**
+     * 录屏用帧渲染器（code-20261223-28）：把带壳底图、玻璃反光按目标视频分辨率预先缩放缓存，
+     * 每帧只需把主/副屏截图铺进屏幕框，避免每帧重解 2768×3408 底图或重建渐变。
+     * 与截图用的 FRAME_CACHE / glare 全局缓存完全隔离，不会互相改写。
+     */
+    public static final class VideoRenderer {
+        private final Bitmap base;
+        private final RectF mainBox;
+        private final RectF subBox;
+        private final Bitmap glareMain;
+        private final Bitmap glareSub;
+        private final Paint screenPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        private final Paint blackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glarePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+
+        VideoRenderer(Bitmap base, RectF mainBox, RectF subBox, Bitmap glareMain, Bitmap glareSub) {
+            this.base = base;
+            this.mainBox = mainBox;
+            this.subBox = subBox;
+            this.glareMain = glareMain;
+            this.glareSub = glareSub;
+            blackPaint.setColor(0xFF000000);
+        }
+
+        /** 把主/副屏画面按带壳模板合成到 out（out 尺寸 = 创建渲染器时指定的视频尺寸）。 */
+        public void render(Bitmap out, Bitmap main, Bitmap sub) {
+            Canvas canvas = new Canvas(out);
+            canvas.drawBitmap(base, 0f, 0f, null);
+            // 框内填黑兜底后再铺满截图，与截图带壳图保持完全一致的贴法
+            canvas.drawRect(mainBox, blackPaint);
+            canvas.drawRect(subBox, blackPaint);
+            if (main != null) canvas.drawBitmap(main, null, mainBox, screenPaint);
+            if (sub != null) canvas.drawBitmap(sub, null, subBox, screenPaint);
+            if (glareMain != null) canvas.drawBitmap(glareMain, null, mainBox, glarePaint);
+            if (glareSub != null) canvas.drawBitmap(glareSub, null, subBox, glarePaint);
+        }
+
+        public void recycle() {
+            if (base != null && !base.isRecycled()) base.recycle();
+            if (glareMain != null && !glareMain.isRecycled()) glareMain.recycle();
+            if (glareSub != null && !glareSub.isRecycled()) glareSub.recycle();
+        }
+    }
+
+    /**
+     * 创建录屏帧渲染器：按当前外壳配色解码底图并缩放到视频尺寸，预缩放主/副屏反光贴图。
+     * 返回 null 表示底图解码失败。
+     */
+    public static VideoRenderer createVideoRenderer(Context ctx, int color, int outW, int outH) {
+        int c = normalizeColor(color);
+        Bitmap decoded = decodeFrame(ctx, c);
+        if (decoded == null && c != COLOR_DEFAULT) {
+            decoded = decodeFrame(ctx, COLOR_DEFAULT);
+        }
+        if (decoded == null) {
+            return null;
+        }
+        Bitmap base = null;
+        try {
+            base = Bitmap.createScaledBitmap(decoded, outW, outH, true);
+            if (base != decoded) {
+                decoded.recycle();
+            }
+            decoded = null;
+            float sx = outW / BASE_W;
+            float sy = outH / BASE_H;
+            RectF mainBox = scaleBox(MAIN_BOX, sx, sy);
+            RectF subBox = scaleBox(SUB_BOX, sx, sy);
+            Bitmap gMain = buildScaledGlare(mainBox);
+            Bitmap gSub = buildScaledGlare(subBox);
+            return new VideoRenderer(base, mainBox, subBox, gMain, gSub);
+        } catch (Throwable t) {
+            Log.e(TAG, "create video renderer failed", t);
+            if (base != null && !base.isRecycled()) base.recycle();
+            if (decoded != null && !decoded.isRecycled()) decoded.recycle();
+            return null;
+        }
+    }
+
+    private static Bitmap buildScaledGlare(RectF box) {
+        int bw = Math.max(1, Math.round(box.width()));
+        int bh = Math.max(1, Math.round(box.height()));
+        try {
+            Bitmap bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            Canvas gc = new Canvas(bmp);
+            drawGlareRects(gc, new RectF(0f, 0f, bw, bh));
+            return bmp;
+        } catch (Throwable t) {
+            Log.w(TAG, "video glare build failed", t);
+            return null;
+        }
+    }
+
+    /**
      * 预热：在后台提前解码当前配色底图并生成主/副屏反光贴图缓存，
      * 把首次合成的底图解码（~40ms）与反光渲染（~25ms）移出截图关键路径。
      */

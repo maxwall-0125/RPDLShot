@@ -62,6 +62,25 @@
     <string name="sound_switch_main">截图提示音</string>
     <string name="capture_now">立即截图</string>
 
+    <string name="record_now">带壳录屏</string>
+    <string name="record_stop">停止录屏</string>
+    <string name="record_stop_timer">停止录屏 %1$s</string>
+    <string name="record_preparing_btn">准备录屏…</string>
+    <string name="record_preparing">正在准备带壳录屏…</string>
+    <string name="record_saving">正在保存录屏…</string>
+    <string name="recording_notif_title">RPDLShot 正在录屏</string>
+    <string name="recording_notif_text">上下双屏 · 带壳合成 · %1$s</string>
+    <string name="record_channel">带壳录屏</string>
+    <string name="record_channel_desc">保持带壳录屏并在通知栏停止</string>
+    <string name="recording_saved">录屏已保存：%1$s</string>
+    <string name="recording_saved_limit">录屏已保存（已达 5 分钟上限）：%1$s</string>
+    <string name="recording_failed">录屏失败，请重试</string>
+    <string name="recording_cancelled">已取消录屏</string>
+    <string name="recording_busy">正在录屏，请先停止录屏</string>
+    <string name="recording_need_shizuku">Shizuku 未就绪，无法录屏</string>
+    <string name="record_result_title">录屏已保存</string>
+    <string name="record_result_fail_title">录屏未保存</string>
+
     <string name="tile_section">快捷设置磁贴</string>
     <string name="hint_label">快捷使用</string>
     <string name="hint_tile_short">下拉通知栏 → 编辑 → 拖入「双屏截图」磁贴</string>

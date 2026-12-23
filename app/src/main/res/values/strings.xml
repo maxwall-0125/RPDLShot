@@ -62,6 +62,25 @@
     <string name="sound_switch_main">Capture sound</string>
     <string name="capture_now">Capture now</string>
 
+    <string name="record_now">Shell record</string>
+    <string name="record_stop">Stop recording</string>
+    <string name="record_stop_timer">Stop %1$s</string>
+    <string name="record_preparing_btn">Preparing…</string>
+    <string name="record_preparing">Preparing shell recording…</string>
+    <string name="record_saving">Saving recording…</string>
+    <string name="recording_notif_title">RPDLShot recording</string>
+    <string name="recording_notif_text">Dual screen · shell frame · %1$s</string>
+    <string name="record_channel">Shell recording</string>
+    <string name="record_channel_desc">Keep shell recording running and stop from the notification</string>
+    <string name="recording_saved">Recording saved: %1$s</string>
+    <string name="recording_saved_limit">Recording saved (5 min limit reached): %1$s</string>
+    <string name="recording_failed">Recording failed, please try again</string>
+    <string name="recording_cancelled">Recording cancelled</string>
+    <string name="recording_busy">Recording in progress, stop it first</string>
+    <string name="recording_need_shizuku">Shizuku is not ready, cannot record</string>
+    <string name="record_result_title">Recording saved</string>
+    <string name="record_result_fail_title">Recording not saved</string>
+
     <string name="tile_section">Quick settings tile</string>
     <string name="hint_label">Quick tips</string>
     <string name="hint_tile_short">Pull down Quick Settings → Edit → add “Dual Shot” tile</string>

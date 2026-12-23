@@ -75,6 +75,16 @@
                 android:value="Floating screenshot ball for the dual-screen handheld" />
         </service>
 
+        <!-- 带壳上下屏录屏（前台服务保活 + 通知栏停止） -->
+        <service
+            android:name=".RecordingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shell-framed dual-screen screen recording for the handheld" />
+        </service>
+
         <!-- 下拉快捷设置磁贴 -->
         <service
             android:name=".ShotTileService"

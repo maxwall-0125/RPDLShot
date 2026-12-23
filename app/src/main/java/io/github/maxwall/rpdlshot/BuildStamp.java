@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261223-26";
+    static final String CODE = "20261223-28";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "桌面图标背景色由 #132234 提亮为 #2A4664";
+    static final String NOTE = "新增带壳上下屏录屏功能第一版（MP4无音轨，主界面按钮+通知栏停止）";
 
     private BuildStamp() {
     }

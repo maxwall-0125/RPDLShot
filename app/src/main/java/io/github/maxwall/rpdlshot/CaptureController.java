@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.util.Log;
 
@@ -207,6 +208,10 @@ public final class CaptureController {
      */
     public static void capture(final Context context, final int mode, final boolean collapseFirst, final Callback cb) {
         final Context ctx = context.getApplicationContext();
+        if (RecordingService.isBusy()) {
+            postError(cb, ctx.getString(R.string.recording_busy));
+            return;
+        }
         if (!BUSY.compareAndSet(false, true)) {
             postError(cb, ctx.getString(R.string.busy));
             return;
@@ -440,6 +445,98 @@ public final class CaptureController {
         }
         // 双屏全成、仅保留带壳图、单屏成功：统一一句成功提示
         return ctx.getString(R.string.capture_success);
+    }
+
+    /**
+     * 录屏路径复用截图用的常驻 Shizuku UserService：已有缓存直接返回，否则等待预热绑定结束或自行绑定。
+     */
+    static ICapture acquireService(Context ctx) throws Exception {
+        ICapture s = cachedService;
+        if (s != null) return s;
+        long deadline = SystemClock.elapsedRealtime() + 12_000;
+        while (BINDING.get() && SystemClock.elapsedRealtime() < deadline) {
+            Thread.sleep(50);
+            s = cachedService;
+            if (s != null) return s;
+        }
+        s = cachedService;
+        if (s != null) return s;
+        if (!BINDING.compareAndSet(false, true)) {
+            // 另一个线程刚好开始绑定，等它写入缓存
+            while (BINDING.get() && SystemClock.elapsedRealtime() < deadline) {
+                Thread.sleep(50);
+                s = cachedService;
+                if (s != null) return s;
+            }
+            s = cachedService;
+            if (s != null) return s;
+            throw new IOException("UserService busy");
+        }
+        try {
+            final Context c = ctx.getApplicationContext();
+            final CompletableFuture<ICapture> ready = new CompletableFuture<>();
+            ServiceConnection conn = new ServiceConnection() {
+                @Override
+                public void onServiceConnected(ComponentName name, android.os.IBinder binder) {
+                    ready.complete(ICapture.Stub.asInterface(binder));
+                }
+
+                @Override
+                public void onServiceDisconnected(ComponentName name) {
+                    cachedService = null;
+                    ready.completeExceptionally(new IOException("UserService disconnected"));
+                }
+            };
+            Shizuku.bindUserService(buildArgs(c), conn);
+            s = ready.get(12, TimeUnit.SECONDS);
+            cachedService = s;
+            try {
+                s.prepare();
+            } catch (Throwable ignored) {
+            }
+            return s;
+        } finally {
+            BINDING.set(false);
+        }
+    }
+
+    /**
+     * 录屏取帧：与 shot() 同协议读取 raw 帧文件，但复用调用方提供的 Bitmap 与 direct buffer，
+     * 避免每帧分配 8MB/5MB 位图触发频繁 GC。
+     */
+    static Bitmap shotRaw(ICapture service, int role, Bitmap reusable, ByteBuffer[] bufHolder) throws Exception {
+        ParcelFileDescriptor pfd = service.capture(role);
+        try (ParcelFileDescriptor.AutoCloseInputStream fis =
+                     new ParcelFileDescriptor.AutoCloseInputStream(pfd)) {
+            FileChannel ch = fis.getChannel();
+            ByteBuffer head = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+            readFully(ch, head);
+            head.flip();
+            int w = head.getInt();
+            int h = head.getInt();
+            head.getInt();
+            head.getInt();
+            if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+                throw new IOException("bad raw header " + w + "x" + h + " role=" + role);
+            }
+            final int pixelBytes = w * h * 4;
+            ByteBuffer direct = bufHolder[0];
+            if (direct == null || direct.capacity() < pixelBytes) {
+                direct = ByteBuffer.allocateDirect(pixelBytes);
+                bufHolder[0] = direct;
+            }
+            direct.clear();
+            direct.limit(pixelBytes);
+            readFully(ch, direct);
+            direct.flip();
+            Bitmap bmp = reusable;
+            if (bmp == null || bmp.isRecycled()
+                    || bmp.getWidth() != w || bmp.getHeight() != h) {
+                bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            }
+            bmp.copyPixelsFromBuffer(direct);
+            return bmp;
+        }
     }
 
     /**

@@ -18,16 +18,16 @@ import java.io.IOException;
  *   （主屏 1920×1080、副屏 1280×960，各自硬编 30fps），App 进程只做计时，
  *   尽量不影响游戏帧率。
  * 停止阶段：向 screenrecord 发 SIGINT 等它们写好 MP4；再交给 DualScreenCompositor
- *   解码两路原始视频、套当前外壳模板逐帧合成，输出 1384×1704 H.264 30fps MP4。
+ *   解码两路原始视频、套当前外壳模板逐帧合成，输出 2576×3172（本机硬件编码上限内、贴近 2768×3408 原画的同比例规格）H.264 30fps MP4。
  * 无音轨，最长 5 分钟。
  */
 final class ShellRecorder {
 
     private static final String TAG = "RPDLShot";
 
-    /** 视频输出尺寸：带壳底图 2768×3408 的 1/2，兼顾清晰度与合成/编码性能。 */
-    static final int OUT_W = 1384;
-    static final int OUT_H = 1704;
+    /** 视频输出尺寸：2768×3408 超出本机 H.264 硬件编码上限（4096×2160 面积/块率），改用同比例最大安全规格 2576×3172。 */
+    static final int OUT_W = 2576;
+    static final int OUT_H = 3172;
     /** 原始双屏硬录码率（只影响 /data/local/tmp 临时 raw，不影响最终带壳文件）。 */
     private static final int BITRATE_MAIN = 12_000_000;
     private static final int BITRATE_SUB = 8_000_000;

@@ -32,7 +32,7 @@ import java.nio.FloatBuffer;
  * 带壳双屏录屏“停止后合成”器（code-20261223-29）。
  *
  * 输入：停止录屏后留下的主屏/副屏原始 screenrecord MP4（1920×1080、1280×960，30fps）。
- * 输出：1384×1704、H.264、30fps 的带壳合成 MP4（写入 RecordingService 预先创建的 MediaStore PFD）。
+ * 输出：2576×3172（本机硬件编码上限内、贴近原画 2768×3408 的同比例最大规格）、H.264、30fps 的带壳合成 MP4（写入 RecordingService 预先创建的 MediaStore PFD）。
  *
  * 管线（全部在后台线程）：
  *   主/副屏 MediaExtractor + MediaCodec 硬件解码 → 各自 SurfaceTexture(OES 纹理)
@@ -48,7 +48,7 @@ final class DualScreenCompositor {
     static final int OUT_W = ShellRecorder.OUT_W;
     static final int OUT_H = ShellRecorder.OUT_H;
     static final int OUT_FPS = 30;
-    static final int OUT_BITRATE = 8_000_000;
+    static final int OUT_BITRATE = 20_000_000;
     private static final int EGL_RECORDABLE_ANDROID = 0x3142;
     private static final long NO_FRAME = Long.MIN_VALUE;
 
@@ -101,6 +101,8 @@ final class DualScreenCompositor {
     private EGLDisplay eglDisplay = EGL14.EGL_NO_DISPLAY;
     private EGLContext eglContext = EGL14.EGL_NO_CONTEXT;
     private EGLSurface eglSurface = EGL14.EGL_NO_SURFACE;
+    private EGLSurface eglPbuffer = EGL14.EGL_NO_SURFACE;
+    private EGLConfig eglConfig;
 
     private int texProgram;
     private int texPosLoc;
@@ -135,12 +137,14 @@ final class DualScreenCompositor {
             if (template == null) {
                 throw new IOException("frame template unavailable");
             }
-            startEncoder();
+            // 先解码器再编码器：原画尺寸下硬件编码器占资源较多，先让两路解码器占用会话更稳
             setupEgl();
             setupGl();
             uploadTemplate();
             main = openStream(mainPfd.getFileDescriptor(), "main");
             sub = openStream(subPfd.getFileDescriptor(), "sub");
+            startEncoder();
+            attachEncoderSurface();
 
             long durationUs = Math.max(main.durationUs, sub.durationUs);
             if (durationUs <= 0) {
@@ -195,6 +199,7 @@ final class DualScreenCompositor {
         muxer = new MediaMuxer(outFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
     }
 
+    /** 先建立离屏 pbuffer GL 上下文（供解码器纹理与模板上传），编码器就绪后再切到其输入 Surface。 */
     private void setupEgl() throws Exception {
         eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
         if (eglDisplay == EGL14.EGL_NO_DISPLAY) throw new IOException("eglGetDisplay failed");
@@ -209,7 +214,7 @@ final class DualScreenCompositor {
                 EGL14.EGL_BLUE_SIZE, 8,
                 EGL14.EGL_ALPHA_SIZE, 8,
                 EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT | EGL14.EGL_PBUFFER_BIT,
                 EGL_RECORDABLE_ANDROID, 1,
                 EGL14.EGL_NONE
         };
@@ -219,16 +224,38 @@ final class DualScreenCompositor {
                 || numConfigs[0] <= 0) {
             throw new IOException("eglChooseConfig failed");
         }
+        eglConfig = configs[0];
         int[] ctxAttribs = {EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE};
-        eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT,
+        eglContext = EGL14.eglCreateContext(eglDisplay, eglConfig, EGL14.EGL_NO_CONTEXT,
                 ctxAttribs, 0);
         if (eglContext == EGL14.EGL_NO_CONTEXT) throw new IOException("eglCreateContext failed");
+        int[] pbAttribs = {
+                EGL14.EGL_WIDTH, 1,
+                EGL14.EGL_HEIGHT, 1,
+                EGL14.EGL_NONE
+        };
+        eglPbuffer = EGL14.eglCreatePbufferSurface(eglDisplay, eglConfig, pbAttribs, 0);
+        if (eglPbuffer == EGL14.EGL_NO_SURFACE) throw new IOException("eglCreatePbufferSurface failed");
+        if (!EGL14.eglMakeCurrent(eglDisplay, eglPbuffer, eglPbuffer, eglContext)) {
+            throw new IOException("eglMakeCurrent(pbuffer) failed");
+        }
+    }
+
+    private void attachEncoderSurface() throws IOException {
+        if (eglDisplay == EGL14.EGL_NO_DISPLAY || eglContext == EGL14.EGL_NO_CONTEXT) {
+            throw new IOException("egl not initialized");
+        }
+        if (inputSurface == null) throw new IOException("encoder surface missing");
         int[] surfaceAttribs = {EGL14.EGL_NONE};
-        eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, configs[0], inputSurface,
+        eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig, inputSurface,
                 surfaceAttribs, 0);
         if (eglSurface == EGL14.EGL_NO_SURFACE) throw new IOException("eglCreateWindowSurface failed");
         if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
-            throw new IOException("eglMakeCurrent failed");
+            throw new IOException("eglMakeCurrent(encoder) failed");
+        }
+        if (eglPbuffer != EGL14.EGL_NO_SURFACE) {
+            EGL14.eglDestroySurface(eglDisplay, eglPbuffer);
+            eglPbuffer = EGL14.EGL_NO_SURFACE;
         }
     }
 
@@ -619,6 +646,9 @@ final class DualScreenCompositor {
                 if (eglSurface != EGL14.EGL_NO_SURFACE) {
                     EGL14.eglDestroySurface(eglDisplay, eglSurface);
                 }
+                if (eglPbuffer != EGL14.EGL_NO_SURFACE) {
+                    EGL14.eglDestroySurface(eglDisplay, eglPbuffer);
+                }
                 if (eglContext != EGL14.EGL_NO_CONTEXT) {
                     EGL14.eglDestroyContext(eglDisplay, eglContext);
                 }
@@ -627,6 +657,8 @@ final class DualScreenCompositor {
         } catch (Throwable ignored) {
         }
         eglSurface = EGL14.EGL_NO_SURFACE;
+        eglPbuffer = EGL14.EGL_NO_SURFACE;
+        eglConfig = null;
         eglContext = EGL14.EGL_NO_CONTEXT;
         eglDisplay = EGL14.EGL_NO_DISPLAY;
         try {

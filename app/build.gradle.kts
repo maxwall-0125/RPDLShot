@@ -22,8 +22,8 @@ android {
         applicationId = "io.github.maxwall.rpdlshot"
         minSdk = 30
         targetSdk = 34
-        versionCode = 35
-        versionName = "1.7.1"
+        versionCode = 41
+        versionName = "1.7.1α"
     }
 
     buildFeatures {
@@ -70,6 +70,7 @@ android {
 
 dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation(files("libs/hiddenapibypass-6.2.jar"))
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("androidx.core:core:1.16.0")
 }

@@ -70,6 +70,7 @@ final class DualScreenCompositor {
         long lastPtsUs = -1;
         /** 该路帧间隔：主屏 30fps≈33.3ms，副屏（code-32 截帧编码）10fps=100ms。 */
         long frameIntervalUs = 33_333L;
+        long trimUs = 0L;
         final float[] texMatrix = new float[16];
         final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         int texId;
@@ -93,6 +94,7 @@ final class DualScreenCompositor {
     private final ParcelFileDescriptor mainPfd;
     private final ParcelFileDescriptor subPfd;
     private final FileDescriptor outFd;
+    private final long subTrimUs;
     private final ProgressListener progressListener;
 
     private FrameComposer.VideoTemplate template;
@@ -129,13 +131,14 @@ final class DualScreenCompositor {
     private FloatBuffer fullQuadStandard;
 
     DualScreenCompositor(Context ctx, int color, ParcelFileDescriptor mainPfd,
-                         ParcelFileDescriptor subPfd, FileDescriptor outFd,
+                         ParcelFileDescriptor subPfd, FileDescriptor outFd, long subTrimUs,
                          ProgressListener progressListener) {
         this.ctx = ctx.getApplicationContext();
         this.color = color;
         this.mainPfd = mainPfd;
         this.subPfd = subPfd;
         this.outFd = outFd;
+        this.subTrimUs = Math.max(0L, subTrimUs);
         this.progressListener = progressListener;
     }
 
@@ -156,6 +159,7 @@ final class DualScreenCompositor {
             mainHandler = new Handler(textureThread.getLooper());
             main = openStream(mainPfd.getFileDescriptor(), "main");
             sub = openStream(subPfd.getFileDescriptor(), "sub");
+            sub.trimUs = subTrimUs;
             // code-20261223-31：按分辨率校正上下屏角色。若系统/文件层面把两路原始流装反，
             // 以物理屏规格判定（主屏 16:9 1920×1080，副屏 4:3 1280×960），避免下屏画面被画进上屏框。
             if (isSubResolution(main) && isMainResolution(sub)) {
@@ -167,7 +171,7 @@ final class DualScreenCompositor {
             startEncoder();
             attachEncoderSurface();
 
-            long durationUs = Math.max(main.durationUs, sub.durationUs);
+            long durationUs = main.durationUs > 0 ? main.durationUs : Math.max(main.durationUs, sub.durationUs);
             if (durationUs <= 0) {
                 // 个别封装未写 duration：退化为按视频轨时间戳推算的保守值
                 durationUs = Math.max(main.durationUs, sub.durationUs);
@@ -396,7 +400,9 @@ final class DualScreenCompositor {
         int h = format.getInteger(MediaFormat.KEY_HEIGHT);
         s.width = w;
         s.height = h;
-        s.frameIntervalUs = isSubResolution(s) ? 100_000L : 33_333L;
+        // code-20261223-36：副屏截帧序列提高帧率后，sub.mp4 与主屏同为 30fps 时间轴，
+        // 两路都按 33.3ms 容差推进，避免沿用旧的 100ms 副屏容差造成下屏跳帧。
+        s.frameIntervalUs = 33_333L;
 
         int[] tex = new int[1];
         GLES20.glGenTextures(1, tex, 0);
@@ -564,15 +570,19 @@ final class DualScreenCompositor {
             if (idx < 0) return;
             ByteBuffer buf = s.decoder.getInputBuffer(idx);
             if (buf == null) return;
-            int size = s.extractor.readSampleData(buf, 0);
-            if (size < 0) {
-                s.decoder.queueInputBuffer(idx, 0, 0, 0,
-                        MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                s.inputDone = true;
-            } else {
+            while (true) {
+                int size = s.extractor.readSampleData(buf, 0);
+                if (size < 0) {
+                    s.decoder.queueInputBuffer(idx, 0, 0, 0,
+                            MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                    s.inputDone = true;
+                    return;
+                }
                 long pts = s.extractor.getSampleTime();
-                s.decoder.queueInputBuffer(idx, 0, size, pts, 0);
                 s.extractor.advance();
+                if (pts < s.trimUs) continue;
+                s.decoder.queueInputBuffer(idx, 0, size, pts - s.trimUs, 0);
+                return;
             }
         } catch (Throwable t) {
             Log.w(TAG, "feedInput failed", t);
@@ -580,7 +590,7 @@ final class DualScreenCompositor {
         }
     }
 
-    /** 把该流推进到 targetUs 附近（按各流自己的帧间隔切换，主屏 30fps / 副屏 10fps 都能保持正确时点）。 */
+    /** 把该流推进到 targetUs 附近（code-36 起主屏与副屏均为 30fps 时间轴，按 33.3ms 帧间隔切换）。 */
     private void advanceTo(VideoStream s, long targetUs) throws IOException {
         if (!s.hasFrame && !s.outputDone) {
             long p = decodeNext(s);

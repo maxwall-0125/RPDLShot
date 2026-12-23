@@ -30,15 +30,14 @@ interface ICapture {
     // 删除 /data/local/tmp 下两路临时录屏文件。
     void deleteRecordFiles() = 8;
 
-    // code-20261223-32：本机双开 screenrecord 会串屏（先启动的那一路被另一块屏内容覆盖），
-    // 副屏改为非并发截帧：shell 侧循环 screencap -p 保存 PNG 序列，停止后再编码成 sub.mp4。
-    // 返回 0 启动成功，-1 失败。
-    int startSubFrames(int fps, int timeLimitSec) = 9;
+    // code-20261223-36：副屏改为多路并行 raw screencap（临时文件放 /tmp）并即时转 JPEG 序列，
+    // 停止后编码为 30fps 时间轴 sub.mp4；workers 为并发截帧路数。返回 0 启动成功，-1 失败。
+    int startSubFrames(int workers, int timeLimitSec) = 9;
 
-    // 停止副屏截帧循环（等待在途的一帧收尾）。
+    // 停止副屏截帧并等待队列里已抓到的帧压缩收尾。
     void stopSubFrames() = 10;
 
-    // 把副屏 PNG 序列编码成与主屏时间轴对齐的 /data/local/tmp/rpdl_rec_sub.mp4。
+    // 把副屏 JPEG 序列编码成与主屏时间轴对齐的 /data/local/tmp/rpdl_rec_sub.mp4。
     // mainFirstFrameDelayMs：主屏 screenrecord 从进程启动到 MP4 第一帧的估计延迟；
     // durationMs：主屏原始视频时长。返回 0 成功，负值失败。
     int buildSubVideo(long mainFirstFrameDelayMs, int durationMs) = 11;

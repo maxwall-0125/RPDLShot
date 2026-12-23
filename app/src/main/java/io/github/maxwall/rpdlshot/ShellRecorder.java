@@ -14,13 +14,13 @@ import android.util.Log;
 import java.io.IOException;
 
 /**
- * 带壳上下屏录屏核心（code-20261223-32：主屏硬录 + 副屏低频截帧 + 停止后合成）。
+ * 带壳上下屏录屏核心（code-20261223-38：主屏 screenrecord + 副屏镜像虚拟屏硬件编码 + 停止后合成）。
  *
  * 录屏阶段：本机实测两路 screenrecord 同时跑会串屏（先启动的一路被另一块屏覆盖），
  *   因此主屏继续用系统原生 screenrecord 硬件录制（1920×1080）；副屏改用 shell 侧
- *   循环 screencap -p -d 保存 PNG 序列（8fps，约 50ms/帧），避免占用第二路录屏编码器，
- *   也避免两路 screenrecord 互相污染。
- * 停止阶段：把副屏 PNG 序列按时间戳编码成 1280×960 10fps 的 sub.mp4，与主屏时间轴对齐；
+ *   多路并行 screencap raw -d 截帧（单路约 0.24s/帧，6 路并行约 15fps），raw 临时帧
+ *   写内存盘 /tmp 后由后台线程立即转 JPEG 落盘，避免 5 分钟录制占满存储。
+ * 停止阶段：把副屏 JPEG 序列按真实时间戳编码成 1280×960 30fps 的 sub.mp4，与主屏时间轴对齐；
  *   再交给 DualScreenCompositor 解码两路原始视频、套当前外壳模板逐帧合成，输出低清低码率 H.264 30fps MP4（code-35）。
  * 无音轨，最长 5 分钟。
  */
@@ -33,8 +33,8 @@ final class ShellRecorder {
     static final int OUT_H = 1704;
     /** 原始主屏硬录码率（只影响 /data/local/tmp 临时 raw，不影响最终带壳文件）。 */
     private static final int BITRATE_MAIN = 12_000_000;
-    /** 副屏截帧帧率：越低越不影响游戏帧率；保存时按 10fps 时间轴编码并保持画面。 */
-    private static final int SUB_CAPTURE_FPS = 8;
+    /** code-20261223-36：副屏并发 raw 截帧路数；6 路实测约 15fps，兼顾流畅度与游戏性能。 */
+    private static final int SUB_CAPTURE_WORKERS = 6;
     /** screenrecord 自身保护上限；应用在 5 分钟时主动停止。 */
     private static final int RECORD_TIME_LIMIT_SEC = 305;
     static final long MAX_DURATION_MS = 5 * 60 * 1000L;
@@ -110,8 +110,8 @@ final class ShellRecorder {
                 return;
             }
             svc = CaptureController.acquireService(ctx);
-            // code-20261223-32：先起副屏截帧（有预卷），再起主屏 screenrecord；两路不能同时跑 screenrecord
-            int rSub = svc.startSubFrames(SUB_CAPTURE_FPS, RECORD_TIME_LIMIT_SEC);
+            // code-20261223-32/36：先起副屏多路截帧（有预卷），再起主屏 screenrecord；两路不能同时跑 screenrecord
+            int rSub = svc.startSubFrames(SUB_CAPTURE_WORKERS, RECORD_TIME_LIMIT_SEC);
             int rMain = svc.startScreenRecord(CaptureService.ROLE_MAIN,
                     BITRATE_MAIN, RECORD_TIME_LIMIT_SEC);
             if (rMain != 0 || rSub != 0) {
@@ -162,6 +162,7 @@ final class ShellRecorder {
                 throw new IOException("main recording empty: " + mainLen);
             }
             long mainDurUs = probeDurationUs(mainPfd);
+            final long subStartAbs = fsvc.getRecordStartElapsedMs(CaptureService.ROLE_SUB);
             // code-20261223-33：probe 用的 dup 与原 fd 共享文件偏移，可能把读指针带到文件尾；
             // 合成前重新打开一份主屏文件描述符，确保解码器从文件头读取。
             closeQuietly(mainPfd);
@@ -177,13 +178,20 @@ final class ShellRecorder {
             if (subRc != 0) {
                 throw new IOException("sub video build failed: " + subRc);
             }
+            // code-20261223-38：副屏已直接镜像硬录，按主/副屏首帧墙钟差裁剪副屏开头，保证上下屏同步。
+            long subTrimMs = Math.max(0L, Math.min(mainDurMs,
+                    mainStartAbs + delayMs - subStartAbs));
+            long subTrimUs = subTrimMs * 1000L;
+            Log.i(TAG, "record timing mainStart=" + mainStartAbs + " mainDelay=" + delayMs
+                    + " mainDur=" + mainDurMs + " subStart=" + subStartAbs
+                    + " subTrimMs=" + subTrimMs);
             subPfd = fsvc.openRecordFile(CaptureService.ROLE_SUB);
             final long subLen = subPfd.getStatSize();
             if (subLen <= 0) {
                 throw new IOException("sub recording empty: " + subLen);
             }
             DualScreenCompositor compositor = new DualScreenCompositor(
-                    ctx, color, mainPfd, subPfd, outputPfd.getFileDescriptor(),
+                    ctx, color, mainPfd, subPfd, outputPfd.getFileDescriptor(), subTrimUs,
                     pct -> progress = pct);
             boolean composed = compositor.compose();
             if (composed) {

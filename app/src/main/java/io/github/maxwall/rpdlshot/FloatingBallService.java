@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
@@ -31,6 +32,7 @@ import android.widget.Toast;
  *  - 单击：按当前模式截图（截图期间隐藏球，避免被 screencap 截入）
  *  - 长按：弹出菜单，可直接选 双屏/主屏/副屏 截图，或打开设置、关闭悬浮球
  *  - 位置记忆；以前台服务保活。
+ *  - code-20261224-01：与录屏胶囊互斥，绝不重合（保留 10dp 间距）。
  */
 public class FloatingBallService extends Service {
 
@@ -190,6 +192,7 @@ public class FloatingBallService extends Service {
                             ballParams.x = startX + (int) dx;
                             ballParams.y = startY + (int) dy;
                             clampPosition();
+                            nudgeAwayFromRecordCapsule();
                             try {
                                 wm.updateViewLayout(ball, ballParams);
                             } catch (Exception ignored) {
@@ -225,6 +228,14 @@ public class FloatingBallService extends Service {
                 ball.setVisibility(View.INVISIBLE);
             }
             applyDockAlpha();
+            if (nudgeAwayFromRecordCapsule()) {
+                try {
+                    wm.updateViewLayout(ball, ballParams);
+                } catch (Exception ignored) {
+                }
+                applyDockAlpha();
+                savePosition();
+            }
         } catch (Exception e) {
             Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
             stopSelf();
@@ -244,10 +255,69 @@ public class FloatingBallService extends Service {
         }
         s.handler.post(() -> {
             if (s.ball != null) {
-                s.ball.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
-                if (!hidden) s.applyDockAlpha();
+                if (hidden) {
+                    s.ball.setVisibility(View.INVISIBLE);
+                } else {
+                    s.showBallAndAvoid();
+                }
             }
         });
+    }
+
+    /** code-20261224-01：恢复截图球显示，并避开可见的录屏胶囊后刷新透明度。 */
+    private void showBallAndAvoid() {
+        if (ball == null) {
+            return;
+        }
+        ball.setVisibility(View.VISIBLE);
+        if (nudgeAwayFromRecordCapsule()) {
+            try {
+                wm.updateViewLayout(ball, ballParams);
+            } catch (Exception ignored) {
+            }
+            savePosition();
+        }
+        applyDockAlpha();
+    }
+
+    /** code-20261224-01：返回当前可见的截图悬浮球屏幕矩形；隐藏或未创建时返回 null。 */
+    static Rect getVisibleRect() {
+        FloatingBallService s = instance;
+        if (s == null || s.ball == null || s.ballParams == null
+                || s.ball.getVisibility() != View.VISIBLE) {
+            return null;
+        }
+        return new Rect(s.ballParams.x, s.ballParams.y,
+                s.ballParams.x + s.ballParams.width,
+                s.ballParams.y + s.ballParams.height);
+    }
+
+    /**
+     * code-20261224-01：截图悬浮球与录屏胶囊互斥。
+     * 若与当前可见的录屏胶囊在安全间距内重叠，则将截图球挪到最近的不重叠位置。
+     *
+     * @return true 表示坐标已改变，调用方需要 updateViewLayout
+     */
+    private boolean nudgeAwayFromRecordCapsule() {
+        if (ball == null || ballParams == null || ball.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        Rect other = RecordBallService.getVisibleRect();
+        if (other == null) {
+            return false;
+        }
+        int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - ballParams.width);
+        int maxY = Math.max(0, getResources().getDisplayMetrics().heightPixels - ballParams.height);
+        int[] pos = OverlayAvoid.resolve(ballParams.x, ballParams.y,
+                ballParams.width, ballParams.height,
+                other.left, other.top, other.width(), other.height(),
+                dp(OverlayAvoid.GAP_DP), maxX, maxY);
+        if (pos[0] == ballParams.x && pos[1] == ballParams.y) {
+            return false;
+        }
+        ballParams.x = pos[0];
+        ballParams.y = pos[1];
+        return true;
     }
 
     /** 菜单切换截图模式后，通知前台 MainActivity 同步单选框（回调在主线程）。 */
@@ -282,6 +352,7 @@ public class FloatingBallService extends Service {
             ballParams.x = maxX;
         }
         clampPosition();
+        nudgeAwayFromRecordCapsule();
         try {
             wm.updateViewLayout(ball, ballParams);
         } catch (Exception ignored) {
@@ -327,10 +398,7 @@ public class FloatingBallService extends Service {
                     @Override
                     public void onDone(int savedCount, String message, android.net.Uri shareUri) {
                         capturing = false;
-                        if (ball != null) {
-                            ball.setVisibility(View.VISIBLE);
-                            applyDockAlpha();
-                        }
+                        showBallAndAvoid();
                         if (!getString(R.string.capture_success).equals(message)) {
                             Toast.makeText(FloatingBallService.this, message, Toast.LENGTH_SHORT).show();
                         }
@@ -342,10 +410,7 @@ public class FloatingBallService extends Service {
                     @Override
                     public void onError(String message) {
                         capturing = false;
-                        if (ball != null) {
-                            ball.setVisibility(View.VISIBLE);
-                            applyDockAlpha();
-                        }
+                        showBallAndAvoid();
                         Toast.makeText(FloatingBallService.this, message, Toast.LENGTH_LONG).show();
                         CaptureController.notifyResult(FloatingBallService.this,
                                 getString(R.string.app_name), message);

@@ -13,6 +13,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -20,23 +21,33 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.Log;
+import android.view.SurfaceControl;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Toast;
 
+import java.lang.reflect.Method;
+
 import androidx.core.content.ContextCompat;
 
+import org.lsposed.hiddenapibypass.HiddenApiBypass;
+
 /**
+ * code-20261224-01：录屏胶囊与截图悬浮球互斥，重叠时自动挪开并保留 10dp 间距，避免误触。
+ *
+ * code-20261223-39：录屏胶囊保留在屏幕实时显示计时，但通过 SKIP_SCREENSHOT 排除在屏幕录制/截图之外，成品视频不再出现胶囊。
+ *
  * code-20261223-35：独立录屏悬浮胶囊（30dp 高 × 76dp 宽，紧凑包住红点与录屏时间）。
  *
  * 由主界面左上角 rpdlshot 标题点击显示/隐藏，高度/吸附规则与原截图悬浮球一致；
  * 去掉青绿色外描边，提高可读性：贴边 85% / 中部 95% 不透明度，深色底 + 白字。
  * 空闲：红点 + REC；录制中：红点 + mm:ss 计时；停止合成中：环形进度 + 合成百分比。
  * 单击开始/停止带壳录屏；拖动后松手贴边吸附并持久化位置。
- * 悬浮窗不加 FLAG_SECURE：本机实测 FLAG_SECURE 悬浮窗会被 screenrecord 录成黑色矩形，
- * 去掉后录屏中只保留低透明度的胶囊本身，避免成品视频出现黑块。
+ * 悬浮窗不加 FLAG_SECURE（本机实测会被 screenrecord 录成黑色矩形），改用 SurfaceControl.SKIP_SCREENSHOT：
+ * 胶囊仅出现在物理屏幕，不进入 screenrecord、截图和虚拟屏镜像，避免成品视频出现胶囊或黑块。
  */
 public class RecordBallService extends Service {
 
@@ -61,6 +72,8 @@ public class RecordBallService extends Service {
     private SharedPreferences prefs;
     private RecordBallView ball;
     private WindowManager.LayoutParams ballParams;
+    private static volatile boolean hiddenApiReady;
+    private static RecordBallService instance;
 
     private float downRawX, downRawY;
     private int startX, startY;
@@ -76,6 +89,46 @@ public class RecordBallService extends Service {
 
     static boolean isShowing() {
         return showing;
+    }
+
+    /** code-20261224-01：返回当前可见的录屏胶囊屏幕矩形；未显示或未创建时返回 null。 */
+    static Rect getVisibleRect() {
+        RecordBallService s = instance;
+        if (s == null || !showing || s.ball == null || s.ballParams == null
+                || s.ball.getVisibility() != View.VISIBLE) {
+            return null;
+        }
+        return new Rect(s.ballParams.x, s.ballParams.y,
+                s.ballParams.x + s.ballParams.width,
+                s.ballParams.y + s.ballParams.height);
+    }
+
+    /**
+     * code-20261224-01：录屏胶囊与截图悬浮球互斥。
+     * 若与当前可见的截图球在安全间距内重叠，则将胶囊挪到最近的不重叠位置。
+     *
+     * @return true 表示坐标已改变，调用方需要 updateViewLayout
+     */
+    private boolean nudgeAwayFromScreenshotBall() {
+        if (ball == null || ballParams == null || ball.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        Rect other = FloatingBallService.getVisibleRect();
+        if (other == null) {
+            return false;
+        }
+        int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - ballParams.width);
+        int maxY = Math.max(0, getResources().getDisplayMetrics().heightPixels - ballParams.height);
+        int[] pos = OverlayAvoid.resolve(ballParams.x, ballParams.y,
+                ballParams.width, ballParams.height,
+                other.left, other.top, other.width(), other.height(),
+                dp(OverlayAvoid.GAP_DP), maxX, maxY);
+        if (pos[0] == ballParams.x && pos[1] == ballParams.y) {
+            return false;
+        }
+        ballParams.x = pos[0];
+        ballParams.y = pos[1];
+        return true;
     }
 
     /** @return true 表示已成功请求启动 */
@@ -109,6 +162,7 @@ public class RecordBallService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        instance = this;
         handler = new Handler(Looper.getMainLooper());
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         prefs = getSharedPreferences(CaptureController.PREFS, MODE_PRIVATE);
@@ -141,6 +195,9 @@ public class RecordBallService extends Service {
         showing = false;
         handler.removeCallbacksAndMessages(null);
         removeBall();
+        if (instance == this) {
+            instance = null;
+        }
         super.onDestroy();
     }
 
@@ -215,6 +272,7 @@ public class RecordBallService extends Service {
                         ballParams.x = startX + (int) dx;
                         ballParams.y = startY + (int) dy;
                         clampPosition();
+                        nudgeAwayFromScreenshotBall();
                         try {
                             wm.updateViewLayout(ball, ballParams);
                         } catch (Exception ignored) {
@@ -242,11 +300,69 @@ public class RecordBallService extends Service {
         try {
             wm.addView(ball, ballParams);
             applyDockAlpha();
+            if (nudgeAwayFromScreenshotBall()) {
+                try {
+                    wm.updateViewLayout(ball, ballParams);
+                } catch (Exception ignored) {
+                }
+                applyDockAlpha();
+                savePosition();
+            }
+            applySkipScreenshot(0);
         } catch (Exception e) {
             showing = false;
             Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
             stopSelf();
         }
+    }
+
+    /** code-20261223-39：绕过 hidden API 限制，允许访问 SurfaceControl.SKIP_SCREENSHOT 相关接口。 */
+    private static void ensureHiddenApiExempt() {
+        if (hiddenApiReady) {
+            return;
+        }
+        try {
+            HiddenApiBypass.addHiddenApiExemptions("Landroid/view/");
+            hiddenApiReady = true;
+            Log.i("RPDLShot", "RecordBall hiddenApi exemptions added");
+        } catch (Throwable t) {
+            Log.e("RPDLShot", "RecordBall hiddenApi exemption failed", t);
+        }
+    }
+
+    /** code-20261223-39：给胶囊窗口的 SurfaceControl 加 SKIP_SCREENSHOT，界面可见但不进录屏/截图。 */
+    private void applySkipScreenshot(int attempt) {
+        ensureHiddenApiExempt();
+        if (ball == null) {
+            return;
+        }
+        ball.post(() -> {
+            if (ball == null) {
+                return;
+            }
+            try {
+                Object root = ball.getRootSurfaceControl();
+                if (root == null) {
+                    throw new IllegalStateException("root surface control is null");
+                }
+                Method getSc = root.getClass().getMethod("getSurfaceControl");
+                SurfaceControl sc = (SurfaceControl) getSc.invoke(root);
+                if (sc == null || !sc.isValid()) {
+                    throw new IllegalStateException("window surface control invalid");
+                }
+                SurfaceControl.Transaction tx = new SurfaceControl.Transaction();
+                Method setSkip = SurfaceControl.Transaction.class.getMethod(
+                        "setSkipScreenshot", SurfaceControl.class, boolean.class);
+                setSkip.invoke(tx, sc, true);
+                tx.apply();
+                Log.i("RPDLShot", "RecordBall skipScreenshot=1 sc=" + sc);
+            } catch (Throwable t) {
+                Log.e("RPDLShot", "RecordBall skipScreenshot attempt=" + attempt + " failed", t);
+                if (attempt < 5) {
+                    handler.postDelayed(() -> applySkipScreenshot(attempt + 1), 120);
+                }
+            }
+        });
     }
 
     private void removeBall() {
@@ -283,6 +399,7 @@ public class RecordBallService extends Service {
             ballParams.x = maxX;
         }
         clampPosition();
+        nudgeAwayFromScreenshotBall();
         try {
             wm.updateViewLayout(ball, ballParams);
         } catch (Exception ignored) {

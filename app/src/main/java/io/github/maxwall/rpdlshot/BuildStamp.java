@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261223-35";
+    static final String CODE = "20261224-02";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "录屏回退低清低码率规格（1384×1704、30fps、6Mbps）以保证流畅解码与快速合成；录屏胶囊去掉青绿色外描边，贴边/非贴边不透明度提高到85%/95%并加深底色；其余沿用 code-34";
+    static final String NOTE = "Release v1.7.1α（versionCode 41）：带壳上下屏录屏、录屏胶囊不入画与双悬浮窗互斥正式上线；其余沿用code-20261224-01";
 
     private BuildStamp() {
     }

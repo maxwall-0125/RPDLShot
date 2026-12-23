@@ -133,4 +133,8 @@
     <string name="update_check_failed">检查更新失败，请稍后再试。</string>
     <string name="update_install_failed">安装失败，请重试或前往 Release 页面下载。</string>
     <string name="update_silent_success">正在安装更新…</string>
+    <string name="record_ball_channel">录屏悬浮球</string>
+    <string name="record_ball_channel_desc">保持录屏悬浮球可随时点击开始/停止带壳录屏</string>
+    <string name="record_ball_notif_title">RPDLShot 录屏悬浮球</string>
+    <string name="record_ball_notif_text">点击悬浮球开始/停止上下双屏带壳录屏</string>
 </resources>

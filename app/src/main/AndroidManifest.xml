@@ -75,6 +75,16 @@
                 android:value="Floating screenshot ball for the dual-screen handheld" />
         </service>
 
+        <!-- code-20261223-31：录屏悬浮球（由主界面标题点击显示） -->
+        <service
+            android:name=".RecordBallService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating recording ball for dual-screen shell recording" />
+        </service>
+
         <!-- 带壳上下屏录屏（前台服务保活 + 通知栏停止） -->
         <service
             android:name=".RecordingService"

@@ -6,12 +6,10 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.BitmapFactory;
@@ -29,6 +27,8 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.AbsoluteSizeSpan;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.SuperscriptSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -43,11 +43,9 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.core.content.ContextCompat;
 import androidx.core.content.res.ResourcesCompat;
 
 import java.io.File;
-import java.util.Locale;
 
 import rikka.shizuku.Shizuku;
 
@@ -79,6 +77,14 @@ public class MainActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView statusView;
+    private TextView titleView;
+    private boolean pendingRecordBall = false;
+    /** 主界面是否可见：录屏结束若界面不可见则走通知，避免通知与 Toast 重复打扰。 */
+    private static volatile boolean uiVisible = false;
+
+    static boolean isUiVisible() {
+        return uiVisible;
+    }
     private LinearLayout statusRow;
     private TextView shizukuBtn;
     private Switch ballSwitch;
@@ -142,39 +148,6 @@ public class MainActivity extends Activity {
             R.drawable.color_thumb_clearblue
     };
 
-    private Button captureBtn;
-    private Button recordBtn;
-    private boolean pendingRecord = false;
-    /** 主界面是否可见：录屏结束若界面不可见则改走通知，避免通知与 Toast 重复打扰。 */
-    private static volatile boolean uiVisible = false;
-
-    static boolean isUiVisible() {
-        return uiVisible;
-    }
-
-    private final Runnable recordUiTick = new Runnable() {
-        @Override
-        public void run() {
-            if (!resumed) return;
-            syncRecordUi();
-            if (RecordingService.isActive()) {
-                handler.postDelayed(this, 500);
-            }
-        }
-    };
-
-    private final BroadcastReceiver recordReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            String msg = intent.getStringExtra(RecordingService.EXTRA_MESSAGE);
-            if (msg != null && !msg.isEmpty()) {
-                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
-            }
-            syncRecordUi();
-        }
-    };
-    private boolean recordReceiverRegistered = false;
-
     private boolean pendingCapture = false;
     private boolean resumed = false;
     private boolean permissionRequesting = false;
@@ -184,10 +157,7 @@ public class MainActivity extends Activity {
                 permissionRequesting = false;
                 if (grantResult == PackageManager.PERMISSION_GRANTED) {
                     refreshStatus();
-                    if (pendingRecord) {
-                        pendingRecord = false;
-                        startRecordingNow();
-                    } else if (pendingCapture) {
+                    if (pendingCapture) {
                         pendingCapture = false;
                         handler.postDelayed(this::doCapture, 200);
                     }
@@ -233,25 +203,25 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         uiVisible = true;
-        if (!recordReceiverRegistered) {
-            try {
-                ContextCompat.registerReceiver(this, recordReceiver,
-                        new IntentFilter(RecordingService.ACTION_STATE_CHANGED),
-                        ContextCompat.RECEIVER_NOT_EXPORTED);
-                recordReceiverRegistered = true;
-            } catch (Throwable ignored) {
-            }
+        if (pendingRecordBall && Settings.canDrawOverlays(this)) {
+            pendingRecordBall = false;
+            startRecordBall();
         }
+        syncRecordTitle();
+        // 录屏悬浮球点击“开始”时，若本界面还在前台则先把任务退到后台，避免把 App 自身录进去
+        RecordBallService.moveBackAction = () -> {
+            if (resumed) {
+                try {
+                    moveTaskToBack(true);
+                } catch (Throwable ignored) {
+                }
+            }
+        };
         refreshStatus();
         syncBallSwitch();
         syncFrameSwitch();
         syncModeGroup();
         syncFrameOnlySwitch();
-        syncRecordUi();
-        handler.removeCallbacks(recordUiTick);
-        if (RecordingService.isActive()) {
-            handler.postDelayed(recordUiTick, 500);
-        }
         // 悬浮球菜单等外部途径改过模式时，实时同步本界面单选框
         FloatingBallService.modeChangedListener = this::syncModeGroup;
         ensureBallService();
@@ -264,14 +234,7 @@ public class MainActivity extends Activity {
         super.onPause();
         resumed = false;
         uiVisible = false;
-        handler.removeCallbacks(recordUiTick);
-        if (recordReceiverRegistered) {
-            try {
-                unregisterReceiver(recordReceiver);
-            } catch (Throwable ignored) {
-            }
-            recordReceiverRegistered = false;
-        }
+        RecordBallService.moveBackAction = null;
         // 界面不可见时不接收模式变化回调，避免持有 Activity
         FloatingBallService.modeChangedListener = null;
     }
@@ -306,10 +269,61 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permListener);
         uiVisible = false;
-        handler.removeCallbacks(recordUiTick);
         handler.removeCallbacksAndMessages(null);
         dismissDownloadDialog();
         super.onDestroy();
+    }
+
+    // ==================== 录屏悬浮球入口（code-20261223-31） ====================
+
+    private void onRecordEntryClick() {
+        if (RecordBallService.isShowing()) {
+            RecordBallService.stop(this);
+            syncRecordTitle();
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            pendingRecordBall = true;
+            Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Throwable t) {
+                Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        startRecordBall();
+    }
+
+    private void startRecordBall() {
+        if (!Settings.canDrawOverlays(this)) {
+            pendingRecordBall = true;
+            Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
+            return;
+        }
+        boolean ok = RecordBallService.start(this);
+        if (!ok) {
+            Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
+        }
+        syncRecordTitle();
+    }
+
+    /** 标题右上角的 “+” 仅表示录屏悬浮球当前处于显示状态。 */
+    private void syncRecordTitle() {
+        if (titleView == null) {
+            return;
+        }
+        SpannableStringBuilder sb = new SpannableStringBuilder(getString(R.string.app_name));
+        if (RecordBallService.isShowing()) {
+            int s = sb.length();
+            sb.append("+");
+            sb.setSpan(new ForegroundColorSpan(ACCENT), s, s + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new RelativeSizeSpan(0.95f), s, s + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new SuperscriptSpan(), s, s + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        titleView.setText(sb);
     }
 
     // ==================== 界面构建 ====================
@@ -337,6 +351,10 @@ public class MainActivity extends Activity {
         title.setTextColor(TEXT_TITLE);
         title.setTypeface(loadPixelTypeface(), Typeface.BOLD);
         title.setTag("skip_body_font");
+        // code-20261223-31：录屏入口隐藏到左上角 rpdlshot 标题上（点击切换录屏悬浮球，开启时右上角显示 +）
+        titleView = title;
+        syncRecordTitle();
+        title.setOnClickListener(v -> onRecordEntryClick());
         left.addView(title);
 
         header.addView(left, new LinearLayout.LayoutParams(
@@ -695,8 +713,8 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // ---------- 底部固定：立即截图 + 带壳录屏 ----------
-        captureBtn = new Button(this);
+        // ---------- 底部固定：立即截图 ----------
+        Button captureBtn = new Button(this);
         captureBtn.setText(R.string.capture_now);
         captureBtn.setTextSize(20);
         captureBtn.setTypeface(Typeface.DEFAULT_BOLD);
@@ -708,32 +726,12 @@ public class MainActivity extends Activity {
         captureBtn.setBackground(btnBg);
         captureBtn.setOnClickListener(v -> doCapture());
 
-        // code-20261223-28：新增带壳上下屏录屏次级按钮（与立即截图同高并排，不增加底栏高度）
-        recordBtn = new Button(this);
-        recordBtn.setText(R.string.record_now);
-        recordBtn.setTextSize(17);
-        recordBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        recordBtn.setTag("skip_body_font");
-        recordBtn.setAllCaps(false);
-        recordBtn.setMinWidth(0);
-        recordBtn.setMinHeight(0);
-        recordBtn.setPadding(0, 0, 0, 0);
-        recordBtn.setElevation(0);
-        recordBtn.setStateListAnimator(null);
-        recordBtn.setBackground(recordButtonBg(false));
-        recordBtn.setOnClickListener(v -> onRecordButton());
-
         LinearLayout bottomBar = new LinearLayout(this);
-        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
-        bottomBar.setGravity(Gravity.CENTER_VERTICAL);
+        bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setPadding(pad, dp(6), pad, dp(12));
         bottomBar.setBackgroundColor(BG_ROOT);
         bottomBar.addView(captureBtn, new LinearLayout.LayoutParams(
-                0, dp(52), 1f));
-        LinearLayout.LayoutParams recLp = new LinearLayout.LayoutParams(
-                dp(190), dp(52));
-        recLp.leftMargin = dp(10);
-        bottomBar.addView(recordBtn, recLp);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
         root.addView(bottomBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -1169,88 +1167,6 @@ public class MainActivity extends Activity {
                     .edit().putBoolean(CaptureController.KEY_BALL, false).apply();
             stopService(new Intent(this, FloatingBallService.class));
         }
-    }
-
-    /** code-20261223-28：底部“带壳录屏”按钮背景（未录制浅青底描边，录制中红底白字）。 */
-    private GradientDrawable recordButtonBg(boolean recording) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
-        if (recording) {
-            bg.setColor(0xFFC9483D);
-        } else {
-            bg.setColor(0xFFE6F4F2);
-            bg.setStroke(dp(1), 0xFFBFE0DB);
-        }
-        return bg;
-    }
-
-    /** 同步录屏按钮与截图按钮状态（录制中显示计时，停止后合成中显示进度且不可点击）。 */
-    private void syncRecordUi() {
-        if (recordBtn == null || captureBtn == null) return;
-        boolean active = RecordingService.isActive();
-        if (active) {
-            captureBtn.setEnabled(false);
-            captureBtn.setAlpha(0.45f);
-            if (RecordingService.isSaving()) {
-                recordBtn.setText(getString(R.string.record_compositing_btn,
-                        RecordingService.getSavingProgress()));
-                recordBtn.setTextColor(ACCENT_DARK);
-                recordBtn.setBackground(recordButtonBg(false));
-                recordBtn.setAlpha(0.65f);
-                recordBtn.setEnabled(false);
-            } else {
-                recordBtn.setText(RecordingService.isRecordingStarted()
-                        ? getString(R.string.record_stop_timer,
-                        formatDuration(RecordingService.getElapsedMs()))
-                        : getString(R.string.record_preparing_btn));
-                recordBtn.setTextColor(Color.WHITE);
-                recordBtn.setBackground(recordButtonBg(true));
-                recordBtn.setAlpha(1f);
-                recordBtn.setEnabled(true);
-            }
-        } else {
-            recordBtn.setText(R.string.record_now);
-            recordBtn.setTextColor(ACCENT_DARK);
-            recordBtn.setBackground(recordButtonBg(false));
-            recordBtn.setAlpha(1f);
-            recordBtn.setEnabled(true);
-            captureBtn.setEnabled(true);
-            captureBtn.setAlpha(1f);
-        }
-    }
-
-    private static String formatDuration(long ms) {
-        long sec = Math.max(0L, ms / 1000L);
-        return String.format(Locale.getDefault(), "%02d:%02d", sec / 60, sec % 60);
-    }
-
-    /** 底部“带壳录屏/停止录屏”按钮：开始前检查 Shizuku，录制中则请求停止。 */
-    private void onRecordButton() {
-        if (RecordingService.isActive()) {
-            if (RecordingService.isSaving()) return; // 合成中不可取消
-            RecordingService.stop(this);
-            return;
-        }
-        if (!Shizuku.pingBinder()) {
-            Toast.makeText(this, R.string.start, Toast.LENGTH_LONG).show();
-            refreshStatus();
-            return;
-        }
-        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-            pendingRecord = true;
-            Shizuku.requestPermission(REQ_SHIZUKU);
-            return;
-        }
-        startRecordingNow();
-    }
-
-    private void startRecordingNow() {
-        if (RecordingService.isActive()) return;
-        // 先拉起前台服务（仍在主线程前台状态，避免后台启动 FGS 受限），再退到后台开始抓帧
-        RecordingService.start(getApplicationContext());
-        FloatingBallService.setBallHidden(true);
-        moveTaskToBack(true);
-        syncRecordUi();
     }
 
     /** 点“立即截图”：先退到后台，避免把本界面截进去，延迟后截图。 */

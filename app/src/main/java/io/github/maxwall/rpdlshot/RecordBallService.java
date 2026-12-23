@@ -1,0 +1,491 @@
+package io.github.maxwall.rpdlshot;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Toast;
+
+import androidx.core.content.ContextCompat;
+
+/**
+ * code-20261223-31：独立录屏悬浮球。
+ *
+ * 由主界面左上角 rpdlshot 标题点击显示/隐藏，样式尺寸（52dp）、贴边吸附与透明度规则
+ * （贴边 10% / 中部 50%）与原截图悬浮球保持一致。
+ * 空闲：红点 + REC；录制中：红点 + mm:ss 计时；停止合成中：环形进度 + 百分比。
+ * 单击开始/停止带壳录屏；拖动后松手贴边吸附并持久化位置。
+ * 悬浮窗带 FLAG_SECURE，避免球本身被 screenrecord 录进成品视频。
+ */
+public class RecordBallService extends Service {
+
+    private static final String CHANNEL = "record_ball";
+    private static final int NOTIF_ID = 4203;
+
+    private static final String KEY_X = "rec_ball_x";
+    private static final String KEY_Y = "rec_ball_y";
+
+    private static final int SIZE_DP = 52;
+    private static final float ALPHA_DOCKED = 0.10f;
+    private static final float ALPHA_NORMAL = 0.50f;
+    private static final int DOCK_EDGE_DP = 16;
+    private static final int SNAP_EDGE_DP = 48;
+
+    private static volatile boolean showing = false;
+    static volatile Runnable moveBackAction;
+
+    private Handler handler;
+    private WindowManager wm;
+    private SharedPreferences prefs;
+    private RecordBallView ball;
+    private WindowManager.LayoutParams ballParams;
+
+    private float downRawX, downRawY;
+    private int startX, startY;
+    private boolean moved;
+
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            refreshBallState();
+            handler.postDelayed(this, 250);
+        }
+    };
+
+    static boolean isShowing() {
+        return showing;
+    }
+
+    /** @return true 表示已成功请求启动 */
+    static boolean start(Context ctx) {
+        if (showing) {
+            return true;
+        }
+        if (!Settings.canDrawOverlays(ctx)) {
+            return false;
+        }
+        try {
+            Intent i = new Intent(ctx, RecordBallService.class).setAction("show");
+            ContextCompat.startForegroundService(ctx, i);
+            showing = true;
+            return true;
+        } catch (Throwable t) {
+            showing = false;
+            return false;
+        }
+    }
+
+    static void stop(Context ctx) {
+        showing = false;
+        try {
+            Intent i = new Intent(ctx, RecordBallService.class).setAction("hide");
+            ctx.startService(i);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        handler = new Handler(Looper.getMainLooper());
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        prefs = getSharedPreferences(CaptureController.PREFS, MODE_PRIVATE);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? "show" : intent.getAction();
+        if ("hide".equals(action)) {
+            showing = false;
+            removeBall();
+            handler.removeCallbacksAndMessages(null);
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        showing = true;
+        startForegroundCompat();
+        if (ball == null) {
+            addBall();
+        }
+        handler.removeCallbacks(ticker);
+        refreshBallState();
+        handler.postDelayed(ticker, 250);
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        showing = false;
+        handler.removeCallbacksAndMessages(null);
+        removeBall();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    // ---------------- 悬浮球 ----------------
+
+    private void addBall() {
+        int size = dp(SIZE_DP);
+        ball = new RecordBallView(this);
+        ballParams = new WindowManager.LayoutParams(
+                size, size,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_SECURE,
+                PixelFormat.TRANSLUCENT);
+        ballParams.gravity = Gravity.TOP | Gravity.START;
+
+        int savedX = prefs.getInt(KEY_X, -1);
+        int savedY = prefs.getInt(KEY_Y, -1);
+        if (savedX >= 0 && savedY >= 0) {
+            ballParams.x = savedX;
+            ballParams.y = savedY;
+        } else {
+            // 默认贴左侧、垂直约 40% 处，与左上角标题入口方向呼应
+            ballParams.x = 0;
+            ballParams.y = getResources().getDisplayMetrics().heightPixels * 2 / 5;
+        }
+        clampPosition(); // 兜底：避免旧保存坐标超出当前屏幕
+
+        ball.setOnTouchListener((v, e) -> {
+            switch (e.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    downRawX = e.getRawX();
+                    downRawY = e.getRawY();
+                    startX = ballParams.x;
+                    startY = ballParams.y;
+                    moved = false;
+                    ball.setAlpha(ALPHA_NORMAL);
+                    return true;
+
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = e.getRawX() - downRawX;
+                    float dy = e.getRawY() - downRawY;
+                    if (!moved && Math.hypot(dx, dy) > dp(8)) {
+                        moved = true;
+                    }
+                    if (moved) {
+                        ballParams.x = startX + (int) dx;
+                        ballParams.y = startY + (int) dy;
+                        clampPosition();
+                        try {
+                            wm.updateViewLayout(ball, ballParams);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    return true;
+                }
+
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (moved) {
+                        dockToEdge();
+                        savePosition();
+                    } else {
+                        applyDockAlpha();
+                        if (e.getAction() == MotionEvent.ACTION_UP) {
+                            onBallClick();
+                        }
+                    }
+                    return true;
+            }
+            return false;
+        });
+
+        try {
+            wm.addView(ball, ballParams);
+            applyDockAlpha();
+        } catch (Exception e) {
+            showing = false;
+            Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
+            stopSelf();
+        }
+    }
+
+    private void removeBall() {
+        if (ball != null) {
+            try {
+                wm.removeView(ball);
+            } catch (Exception ignored) {
+            }
+            ball = null;
+        }
+    }
+
+    private void clampPosition() {
+        if (ballParams == null) {
+            return;
+        }
+        int size = ballParams.width;
+        int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - size);
+        int maxY = Math.max(0, getResources().getDisplayMetrics().heightPixels - size);
+        if (ballParams.x < 0) ballParams.x = 0;
+        if (ballParams.y < 0) ballParams.y = 0;
+        if (ballParams.x > maxX) ballParams.x = maxX;
+        if (ballParams.y > maxY) ballParams.y = maxY;
+    }
+
+    private void dockToEdge() {
+        int size = ballParams.width;
+        int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - size);
+        int snap = dp(SNAP_EDGE_DP);
+        if (ballParams.x <= snap) {
+            ballParams.x = 0;
+        } else if (ballParams.x >= maxX - snap) {
+            ballParams.x = maxX;
+        }
+        clampPosition();
+        try {
+            wm.updateViewLayout(ball, ballParams);
+        } catch (Exception ignored) {
+        }
+        applyDockAlpha();
+    }
+
+    /** 与原截图悬浮球完全一致的透明度规则：贴边 10%，中部 50%。 */
+    private void applyDockAlpha() {
+        if (ball == null) {
+            return;
+        }
+        int size = ballParams.width;
+        int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - size);
+        int edge = dp(DOCK_EDGE_DP);
+        boolean docked = ballParams.x <= edge || ballParams.x >= maxX - edge;
+        ball.setAlpha(docked ? ALPHA_DOCKED : ALPHA_NORMAL);
+    }
+
+    private void savePosition() {
+        prefs.edit()
+                .putInt(KEY_X, ballParams.x)
+                .putInt(KEY_Y, ballParams.y)
+                .apply();
+    }
+
+    // ---------------- 与录屏服务联动 ----------------
+
+    private void onBallClick() {
+        if (RecordingService.isActive()) {
+            if (RecordingService.isSaving()) {
+                return;
+            }
+            RecordingService.stop(this);
+            return;
+        }
+        if (!CaptureController.isReady(this)) {
+            Toast.makeText(this, R.string.recording_need_shizuku, Toast.LENGTH_LONG).show();
+            openMain();
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
+            return;
+        }
+        // 若主界面还在前台，先退回桌面，避免把 App 自身录进画面
+        Runnable back = moveBackAction;
+        if (back != null) {
+            try {
+                back.run();
+            } catch (Exception ignored) {
+            }
+        }
+        // 隐藏原截图悬浮球，避免进入录制画面
+        FloatingBallService.setBallHidden(true);
+        RecordingService.start(this);
+        refreshBallState();
+    }
+
+    private void refreshBallState() {
+        if (ball == null) {
+            return;
+        }
+        if (!RecordingService.isActive()) {
+            ball.setState(RecordBallView.STATE_IDLE, 0, 0);
+            return;
+        }
+        if (RecordingService.isSaving()) {
+            ball.setState(RecordBallView.STATE_SAVING, 0, RecordingService.getSavingProgress());
+        } else if (RecordingService.isRecordingStarted()) {
+            ball.setState(RecordBallView.STATE_RECORDING, RecordingService.getElapsedMs(), 0);
+        } else {
+            ball.setState(RecordBallView.STATE_PREPARING, 0, 0);
+        }
+    }
+
+    private void openMain() {
+        try {
+            Intent i = new Intent(this, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ---------------- 前台服务通知 ----------------
+
+    private void startForegroundCompat() {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL,
+                    getString(R.string.record_ball_channel), NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription(getString(R.string.record_ball_channel_desc));
+            nm.createNotificationChannel(ch);
+        }
+        Intent open = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification n = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_ball)
+                .setContentTitle(getString(R.string.record_ball_notif_title))
+                .setContentText(getString(R.string.record_ball_notif_text))
+                .setOngoing(true)
+                .setContentIntent(pi)
+                .build();
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(NOTIF_ID, n);
+        }
+    }
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    // ---------------- 球体绘制 ----------------
+
+    private static class RecordBallView extends View {
+        static final int STATE_IDLE = 0;
+        static final int STATE_RECORDING = 1;
+        static final int STATE_SAVING = 2;
+        static final int STATE_PREPARING = 3;
+
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float d;
+
+        private int state = STATE_IDLE;
+        private long elapsedMs;
+        private int progress;
+
+        RecordBallView(Context ctx) {
+            super(ctx);
+            setWillNotDraw(false);
+            d = ctx.getResources().getDisplayMetrics().density;
+            fill.setColor(0xCC132234);
+            fill.setStyle(Paint.Style.FILL);
+            stroke.setColor(0x666BE4CA);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(dp(1f));
+            dot.setColor(0xFFE0564B);
+            dot.setStyle(Paint.Style.FILL);
+            ring.setColor(0xFF6BE4CA);
+            ring.setStyle(Paint.Style.STROKE);
+            ring.setStrokeWidth(dp(2f));
+            ring.setStrokeCap(Paint.Cap.ROUND);
+            text.setColor(0xFFF2F7FA);
+            text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            text.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void setState(int s, long ms, int p) {
+            if (state == s && elapsedMs == ms && progress == p) {
+                return;
+            }
+            state = s;
+            elapsedMs = ms;
+            progress = p;
+            invalidate();
+        }
+
+        private float dp(float v) {
+            return v * d;
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth();
+            float h = getHeight();
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float r = Math.min(w, h) / 2f - dp(0.5f);
+
+            c.drawCircle(cx, cy, r, fill);
+            c.drawCircle(cx, cy, r, stroke);
+
+            if (state == STATE_SAVING) {
+                float rr = Math.min(w, h) / 2f - dp(5f);
+                ring.setAlpha(70);
+                c.drawCircle(cx, cy, rr, ring); // 暗色底环
+                ring.setAlpha(255);
+                float sweep = Math.max(8f, 360f * Math.max(0, Math.min(100, progress)) / 100f);
+                android.graphics.RectF oval = new android.graphics.RectF(cx - rr, cy - rr, cx + rr, cy + rr);
+                c.drawArc(oval, -90f, sweep, false, ring);
+                text.setTextSize(dp(10.5f));
+                String s = progress + "%";
+                Paint.FontMetrics fm = text.getFontMetrics();
+                c.drawText(s, cx, cy - (fm.ascent + fm.descent) / 2f, text);
+                return;
+            }
+
+            float dotY = cy - dp(8f);
+            if (state == STATE_PREPARING) {
+                dot.setAlpha((int) (120 + 135 * (0.5f + 0.5f * Math.sin(System.currentTimeMillis() / 180.0))));
+            } else {
+                dot.setAlpha(255);
+            }
+            c.drawCircle(cx, dotY, dp(2.9f), dot);
+
+            String label;
+            if (state == STATE_RECORDING) {
+                label = format(elapsedMs);
+                text.setTextSize(dp(11f));
+            } else if (state == STATE_PREPARING) {
+                label = "···";
+                text.setTextSize(dp(12f));
+            } else {
+                label = "REC";
+                text.setTextSize(dp(10f));
+            }
+            Paint.FontMetrics fm = text.getFontMetrics();
+            c.drawText(label, cx, cy + dp(5.5f) - (fm.ascent + fm.descent) / 2f, text);
+        }
+
+        private static String format(long ms) {
+            long sec = Math.max(0, ms / 1000);
+            long m = sec / 60;
+            long s = sec % 60;
+            return String.format(java.util.Locale.US, "%02d:%02d", m, s);
+        }
+    }
+}

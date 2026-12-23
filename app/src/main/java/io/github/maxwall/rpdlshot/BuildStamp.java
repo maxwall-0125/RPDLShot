@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261223-30";
+    static final String CODE = "20261223-31";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "带壳录屏停止后合成升级至同比例最大硬件规格 2576×3172、20Mbps（2768×3408 超出本机编码器上限）";
+    static final String NOTE = "界面回到 v1.7.1；录屏入口隐藏到左上 rpdlshot 标题点击弹出新录屏悬浮球（计时/合成进度）；合成修复上下屏流错位与帧同步";
 
     private BuildStamp() {
     }

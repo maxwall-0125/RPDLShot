@@ -17,6 +17,8 @@ import android.opengl.EGLSurface;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.opengl.GLUtils;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.util.Log;
@@ -69,6 +71,10 @@ final class DualScreenCompositor {
         final float[] texMatrix = new float[16];
         final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         int texId;
+        int width;
+        int height;
+        final Object frameLock = new Object();
+        boolean frameAvailable;
     }
 
     /** 简单包装，避免和 android.graphics.SurfaceTexture 的 import 混淆。 */
@@ -94,6 +100,8 @@ final class DualScreenCompositor {
     private MediaCodec codec;
     private Surface inputSurface;
     private MediaMuxer muxer;
+    private Handler mainHandler;
+    private HandlerThread textureThread;
     private int trackIndex = -1;
     private boolean muxerStarted = false;
     private final MediaCodec.BufferInfo encInfo = new MediaCodec.BufferInfo();
@@ -141,8 +149,19 @@ final class DualScreenCompositor {
             setupEgl();
             setupGl();
             uploadTemplate();
+            textureThread = new HandlerThread("rpdl-tex");
+            textureThread.start();
+            mainHandler = new Handler(textureThread.getLooper());
             main = openStream(mainPfd.getFileDescriptor(), "main");
             sub = openStream(subPfd.getFileDescriptor(), "sub");
+            // code-20261223-31：按分辨率校正上下屏角色。若系统/文件层面把两路原始流装反，
+            // 以物理屏规格判定（主屏 16:9 1920×1080，副屏 4:3 1280×960），避免下屏画面被画进上屏框。
+            if (isSubResolution(main) && isMainResolution(sub)) {
+                Log.w(TAG, "main/sub raw streams swapped, correcting by resolution");
+                VideoStream tmp = main;
+                main = sub;
+                sub = tmp;
+            }
             startEncoder();
             attachEncoderSurface();
 
@@ -337,6 +356,18 @@ final class DualScreenCompositor {
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0);
     }
 
+    private static boolean isMainResolution(VideoStream s) {
+        int longSide = Math.max(s.width, s.height);
+        int shortSide = Math.min(s.width, s.height);
+        return longSide >= 1600 && longSide > shortSide;
+    }
+
+    private static boolean isSubResolution(VideoStream s) {
+        int longSide = Math.max(s.width, s.height);
+        int shortSide = Math.min(s.width, s.height);
+        return longSide < 1600 && longSide > shortSide;
+    }
+
     private VideoStream openStream(FileDescriptor fd, String name) throws IOException {
         VideoStream s = new VideoStream();
         s.extractor = new MediaExtractor();
@@ -361,6 +392,8 @@ final class DualScreenCompositor {
         }
         int w = format.getInteger(MediaFormat.KEY_WIDTH);
         int h = format.getInteger(MediaFormat.KEY_HEIGHT);
+        s.width = w;
+        s.height = h;
 
         int[] tex = new int[1];
         GLES20.glGenTextures(1, tex, 0);
@@ -373,6 +406,12 @@ final class DualScreenCompositor {
 
         s.holder = new SurfaceTextureHolder(s.texId);
         s.holder.st.setDefaultBufferSize(w, h);
+        s.holder.st.setOnFrameAvailableListener(st -> {
+            synchronized (s.frameLock) {
+                s.frameAvailable = true;
+                s.frameLock.notifyAll();
+            }
+        }, mainHandler);
         s.surface = new Surface(s.holder.st);
 
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
@@ -402,9 +441,28 @@ final class DualScreenCompositor {
             boolean eos = (s.info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
             boolean render = s.info.size > 0;
             long ptsUs = s.info.presentationTimeUs;
+            if (render) {
+                synchronized (s.frameLock) {
+                    s.frameAvailable = false;
+                }
+            }
             s.decoder.releaseOutputBuffer(out, render);
             if (eos) s.outputDone = true;
             if (render) {
+                // code-20261223-31：等 SurfaceTexture 真正收到该解码帧后再 latch，避免读到旧帧/错帧。
+                synchronized (s.frameLock) {
+                    long waitUntil = SystemClock.uptimeMillis() + 80;
+                    while (!s.frameAvailable) {
+                        long remain = waitUntil - SystemClock.uptimeMillis();
+                        if (remain <= 0) break;
+                        try {
+                            s.frameLock.wait(remain);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                }
                 try {
                     s.holder.st.updateTexImage();
                     s.holder.st.getTransformMatrix(s.texMatrix);
@@ -637,6 +695,14 @@ final class DualScreenCompositor {
         try {
             if (main != null) releaseStream(main);
             if (sub != null) releaseStream(sub);
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (textureThread != null) {
+                textureThread.quitSafely();
+                textureThread = null;
+            }
+            mainHandler = null;
         } catch (Throwable ignored) {
         }
         try {

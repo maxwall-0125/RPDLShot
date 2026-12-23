@@ -22,7 +22,7 @@ android {
         applicationId = "io.github.maxwall.rpdlshot"
         minSdk = 30
         targetSdk = 34
-        versionCode = 30
+        versionCode = 31
         versionName = "1.7.1"
     }
 
@@ -73,3 +73,4 @@ dependencies {
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("androidx.core:core:1.16.0")
 }
+

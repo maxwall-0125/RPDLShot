@@ -133,4 +133,8 @@
     <string name="update_check_failed">Could not check for updates. Please try again later.</string>
     <string name="update_install_failed">Install failed. Please retry or download from the Release page.</string>
     <string name="update_silent_success">Installing the update…</string>
+    <string name="record_ball_channel">Recording ball</string>
+    <string name="record_ball_channel_desc">Keep the recording ball available; tap to start or stop shell recording</string>
+    <string name="record_ball_notif_title">RPDLShot recording ball</string>
+    <string name="record_ball_notif_text">Tap the ball to start/stop dual-screen shell recording</string>
 </resources>

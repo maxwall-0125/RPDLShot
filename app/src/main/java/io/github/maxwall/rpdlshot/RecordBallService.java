@@ -29,7 +29,7 @@ import android.widget.Toast;
 import androidx.core.content.ContextCompat;
 
 /**
- * code-20261223-32：独立录屏悬浮胶囊（长条形，52dp 高 × 132dp 宽）。
+ * code-20261223-34：独立录屏悬浮胶囊（30dp 高 × 76dp 宽，紧凑包住红点与录屏时间）。
  *
  * 由主界面左上角 rpdlshot 标题点击显示/隐藏，高度/吸附规则与原截图悬浮球一致；
  * 透明度进一步降低（贴边 6% / 中部 30%），长条布局把录屏时间放大显示。
@@ -46,8 +46,8 @@ public class RecordBallService extends Service {
     private static final String KEY_X = "rec_ball_x";
     private static final String KEY_Y = "rec_ball_y";
 
-    private static final int HEIGHT_DP = 52;
-    private static final int WIDTH_DP = 132;
+    private static final int HEIGHT_DP = 30;
+    private static final int WIDTH_DP = 76;
     private static final float ALPHA_DOCKED = 0.06f;
     private static final float ALPHA_NORMAL = 0.30f;
     private static final int DOCK_EDGE_DP = 16;
@@ -164,10 +164,10 @@ public class RecordBallService extends Service {
                 PixelFormat.TRANSLUCENT);
         ballParams.gravity = Gravity.TOP | Gravity.START;
 
-        // code-20261223-32/33：录屏球从 52dp 圆球改为 132×52dp 长条胶囊后，旧版保存的圆心坐标不再适用，
-        // 首次升级时清掉旧坐标，回到默认贴左 40% 位置。
-        if (!prefs.getBoolean("rec_ball_capsule_v1", false)) {
-            prefs.edit().remove(KEY_X).remove(KEY_Y).putBoolean("rec_ball_capsule_v1", true).apply();
+        // code-20261223-34：录屏胶囊收紧为 76×30dp（约 175×69px），只包住红点与录屏时间；
+        // 首次从旧版尺寸升级时重置保存坐标到默认贴左 40% 位置，避免沿用旧胶囊的右/下边界。
+        if (!prefs.getBoolean("rec_ball_capsule_v2", false)) {
+            prefs.edit().remove(KEY_X).remove(KEY_Y).putBoolean("rec_ball_capsule_v2", true).apply();
         }
         int savedX = prefs.getInt(KEY_X, -1);
         int savedY = prefs.getInt(KEY_Y, -1);
@@ -414,12 +414,12 @@ public class RecordBallService extends Service {
             fill.setStyle(Paint.Style.FILL);
             stroke.setColor(0x666BE4CA);
             stroke.setStyle(Paint.Style.STROKE);
-            stroke.setStrokeWidth(dp(1f));
+            stroke.setStrokeWidth(dp(0.8f));
             dot.setColor(0xFFE0564B);
             dot.setStyle(Paint.Style.FILL);
             ring.setColor(0xFF6BE4CA);
             ring.setStyle(Paint.Style.STROKE);
-            ring.setStrokeWidth(dp(2f));
+            ring.setStrokeWidth(dp(1.5f));
             ring.setStrokeCap(Paint.Cap.ROUND);
             text.setColor(0xFFF2F7FA);
             text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
@@ -452,8 +452,8 @@ public class RecordBallService extends Service {
             c.drawRoundRect(box, r, r, stroke);
 
             if (state == STATE_SAVING) {
-                float ringCx = dp(18f);
-                float rr = dp(8.5f);
+                float ringCx = dp(11.5f);
+                float rr = dp(5.6f);
                 ring.setAlpha(55);
                 c.drawCircle(ringCx, cy, rr, ring);
                 ring.setAlpha(255);
@@ -461,42 +461,42 @@ public class RecordBallService extends Service {
                 android.graphics.RectF oval = new android.graphics.RectF(
                         ringCx - rr, cy - rr, ringCx + rr, cy + rr);
                 c.drawArc(oval, -90f, sweep, false, ring);
-                text.setTextSize(dp(13f));
+                text.setTextSize(dp(10.5f));
                 text.setColor(0xFFF2F7FA);
                 text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
                 String s = "合成 " + progress + "%";
                 Paint.FontMetrics fm = text.getFontMetrics();
-                c.drawText(s, dp(32f), cy - (fm.ascent + fm.descent) / 2f, text);
+                c.drawText(s, dp(21f), cy - (fm.ascent + fm.descent) / 2f, text);
                 return;
             }
 
-            float dotX = dp(16f);
+            float dotX = dp(11.5f);
             if (state == STATE_PREPARING) {
                 dot.setAlpha((int) (120 + 135 * (0.5f + 0.5f * Math.sin(System.currentTimeMillis() / 180.0))));
             } else {
                 dot.setAlpha(255);
             }
-            c.drawCircle(dotX, cy, dp(3.2f), dot);
+            c.drawCircle(dotX, cy, dp(2.5f), dot);
 
             String label;
             if (state == STATE_RECORDING) {
                 label = format(elapsedMs);
-                text.setTextSize(dp(18f));
+                text.setTextSize(dp(14.5f));
                 text.setColor(0xFFFFFFFF);
                 text.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
             } else if (state == STATE_PREPARING) {
                 label = "准备中";
-                text.setTextSize(dp(13f));
+                text.setTextSize(dp(11f));
                 text.setColor(0xFFDCEBF2);
                 text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             } else {
                 label = "REC";
-                text.setTextSize(dp(13.5f));
+                text.setTextSize(dp(11.5f));
                 text.setColor(0xFFDCEBF2);
                 text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             }
             Paint.FontMetrics fm = text.getFontMetrics();
-            c.drawText(label, dp(29f), cy - (fm.ascent + fm.descent) / 2f, text);
+            c.drawText(label, dp(21f), cy - (fm.ascent + fm.descent) / 2f, text);
         }
 
         private static String format(long ms) {

@@ -423,50 +423,82 @@ final class DualScreenCompositor {
     }
 
     /**
-     * code-20261223-33：本机主屏 1920×1080 的 screenrecord 流在本系统硬解上 configure 即失败
-     * （QC2V4l2Driver coded.size err -22），副屏 1280×960 硬解正常；这里硬解失败时自动回退
-     * c2.android.avc.decoder 软件解码，保证双屏合成可完成。
+     * code-20261223-34：主屏 1920×1080 的 screenrecord 流直接拿 extractor 的完整 MediaFormat
+     * 去 configure 时，本机 QC2/V4L2 硬解会报 "Failed to set updated param coded.size"（err -22）
+     * 并在 start 失败；改用只包含 mime/宽高/csd 的精简 MediaFormat 再尝试硬解，最后才回退软件解码。
      */
+    private MediaFormat buildMinimalDecoderFormat(MediaFormat src) {
+        MediaFormat f = new MediaFormat();
+        f.setString(MediaFormat.KEY_MIME, src.getString(MediaFormat.KEY_MIME));
+        f.setInteger(MediaFormat.KEY_WIDTH, src.getInteger(MediaFormat.KEY_WIDTH));
+        f.setInteger(MediaFormat.KEY_HEIGHT, src.getInteger(MediaFormat.KEY_HEIGHT));
+        ByteBuffer csd0 = src.getByteBuffer("csd-0");
+        if (csd0 != null) f.setByteBuffer("csd-0", csd0.duplicate());
+        ByteBuffer csd1 = src.getByteBuffer("csd-1");
+        if (csd1 != null) f.setByteBuffer("csd-1", csd1.duplicate());
+        return f;
+    }
+
+    private MediaCodec tryStartDecoder(String codecName, MediaFormat fmt, Surface surface) {
+        MediaCodec dec = null;
+        try {
+            dec = codecName == null ? MediaCodec.createDecoderByType(
+                    fmt.getString(MediaFormat.KEY_MIME)) : MediaCodec.createByCodecName(codecName);
+            dec.configure(fmt, surface, null, 0);
+            dec.start();
+            return dec;
+        } catch (Exception e) {
+            Log.e(TAG, "decoder " + (codecName == null ? "default" : codecName)
+                    + " failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            if (dec != null) {
+                try { dec.release(); } catch (Throwable ignored) {}
+            }
+            return null;
+        }
+    }
+
     private MediaCodec startDecoder(MediaFormat format, Surface surface, String name) throws IOException {
         String mime = format.getString(MediaFormat.KEY_MIME);
-        final int colorSurface = MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface;
 
-        MediaFormat f1 = new MediaFormat(format);
-        f1.setInteger(MediaFormat.KEY_COLOR_FORMAT, colorSurface);
-        try {
-            MediaCodec dec = MediaCodec.createDecoderByType(mime);
-            try {
-                dec.configure(f1, surface, null, 0);
-                dec.start();
-                return dec;
-            } catch (RuntimeException e) {
-                try { dec.release(); } catch (Throwable ignored) {}
-                throw e;
-            }
-        } catch (RuntimeException e) {
-            Log.e(TAG, "硬解启动失败(" + name + ")，回退软件解码");
+        // 尝试 1：精简 MediaFormat（去掉 frame-rate/frame-count/duration/color-* 等元数据）硬解
+        MediaFormat minimal = buildMinimalDecoderFormat(format);
+        MediaCodec hw = tryStartDecoder(null, minimal, surface);
+        if (hw != null) {
+            Log.i(TAG, "硬解就绪(" + name + "), minimal fmt");
+            return hw;
+        }
+        // 尝试 2：精简 MediaFormat 显式指定 color-format = Surface 再试一次
+        MediaFormat minimalSurface = new MediaFormat(minimal);
+        minimalSurface.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        hw = tryStartDecoder(null, minimalSurface, surface);
+        if (hw != null) {
+            Log.i(TAG, "硬解就绪(" + name + "), minimal+surface fmt");
+            return hw;
+        }
+        // 尝试 3：原始完整 MediaFormat（保留兼容性）
+        MediaFormat original = new MediaFormat(format);
+        original.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        hw = tryStartDecoder(null, original, surface);
+        if (hw != null) {
+            Log.i(TAG, "硬解就绪(" + name + "), original fmt");
+            return hw;
         }
 
+        // 尝试 4：软件解码器兜底（保证能合成）
         String[] sw = {"c2.android.avc.decoder", "OMX.google.h264.decoder"};
         for (String codecName : sw) {
-            try {
-                MediaCodec dec = MediaCodec.createByCodecName(codecName);
-                try {
-                    MediaFormat f3 = new MediaFormat(format);
-                    f3.setInteger(MediaFormat.KEY_COLOR_FORMAT, colorSurface);
-                    dec.configure(f3, surface, null, 0);
-                    dec.start();
-                    Log.e(TAG, "软件解码就绪(" + name + "): " + codecName);
-                    return dec;
-                } catch (RuntimeException e) {
-                    try { dec.release(); } catch (Throwable ignored) {}
-                    throw e;
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "软件解码不可用: " + codecName);
+            MediaFormat f3 = new MediaFormat(format);
+            f3.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+            MediaCodec dec = tryStartDecoder(codecName, f3, surface);
+            if (dec != null) {
+                Log.e(TAG, "软件解码就绪(" + name + "): " + codecName);
+                return dec;
             }
         }
-        throw new IOException("decoder start failed for " + name);
+        throw new IOException("decoder start failed for " + name + " (" + mime + ")");
     }
 
     /** 取下一帧并更新 OES 纹理；返回该帧 PTS(us)，无帧/结束返回 NO_FRAME。 */

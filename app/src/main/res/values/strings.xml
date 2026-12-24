@@ -111,6 +111,17 @@
     <string name="menu_settings">Settings</string>
     <string name="menu_close_ball">Hide ball</string>
 
+    <!-- code-20261224-13: screenshot ball long-press menu "Real light" toggle -->
+    <string name="menu_real_light">Real light</string>
+    <string name="real_light_on">Real light: on</string>
+    <string name="real_light_off">Real light: off</string>
+
+    <!-- code-20261224-11: recording capsule long-press menu -->
+    <string name="record_menu_high_res">High resolution</string>
+    <string name="record_menu_high_res_desc">Compositing will take longer</string>
+    <string name="record_high_res_on">High resolution: on</string>
+    <string name="record_high_res_off">High resolution: off</string>
+
     <string name="shortcut_capture">Capture now</string>
     <string name="shortcut_settings">Settings</string>
 

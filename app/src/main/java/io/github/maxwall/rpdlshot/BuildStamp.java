@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261224-10";
+    static final String CODE = "20261224-13";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "Release v1.7.1β（versionCode 50）：录屏切换方案A单路双屏镜像硬录；修复下屏开头黑屏；录屏合成后新增分享气泡；说明 RP Duo Lite 性能限制，暂不启用 60fps / 2768×3408 成片";
+    static final String NOTE = "Release v1.7.1γ（versionCode 51）：录屏胶囊长按菜单新增「高分辨率」2160×2660 / 30fps 成片选项（录制规格不变，合成时长增加）；截屏悬浮球长按菜单新增「真实光源」开关（默认关闭，关闭时截图与录屏成片均不绘制屏幕显示区域高光，开启恢复原有高光）";
 
     private BuildStamp() {
     }

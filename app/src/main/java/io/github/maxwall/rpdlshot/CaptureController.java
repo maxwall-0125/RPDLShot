@@ -62,6 +62,10 @@ public final class CaptureController {
     public static final String KEY_COLOR = "frame_color";
     /** 启动时是否自动检查更新（默认开启）。 */
     public static final String KEY_AUTO_UPDATE = "auto_update";
+    /** code-20261224-11 / -12：录屏成片是否使用 2160×2660 高分辨率（默认关闭，保持 1384×1704 快速合成）。 */
+    public static final String KEY_REC_HIGHRES = "rec_high_res";
+    /** code-20261224-13：屏幕显示区域是否绘制玻璃反光高光（默认关闭，即无高光）。 */
+    public static final String KEY_REAL_LIGHT = "real_light";
 
     public static final String SAVE_DIR = "Pictures/RPDLShot";
     private static final String TAG = "RPDLShot";
@@ -177,6 +181,24 @@ public final class CaptureController {
 
     public static int getMode(Context ctx) {
         return ctx.getSharedPreferences(PREFS, 0).getInt(KEY_MODE, MODE_BOTH);
+    }
+
+    /** code-20261224-11：是否启用高分辨率录屏成片（仅影响停止后的合成，不影响录制规格）。 */
+    public static boolean isRecordHighRes(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_REC_HIGHRES, false);
+    }
+
+    public static void setRecordHighRes(Context ctx, boolean enabled) {
+        ctx.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY_REC_HIGHRES, enabled).apply();
+    }
+
+    /** code-20261224-13：是否在屏幕显示区域绘制玻璃反光高光（默认关闭=true 无高光）。 */
+    public static boolean isRealLight(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_REAL_LIGHT, false);
+    }
+
+    public static void setRealLight(Context ctx, boolean enabled) {
+        ctx.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY_REAL_LIGHT, enabled).apply();
     }
 
     /**

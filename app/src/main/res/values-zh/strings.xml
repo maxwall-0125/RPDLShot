@@ -111,6 +111,17 @@
     <string name="menu_settings">打开设置</string>
     <string name="menu_close_ball">关闭悬浮球</string>
 
+    <!-- code-20261224-13：截屏悬浮球长按菜单「真实光源」开关 -->
+    <string name="menu_real_light">真实光源</string>
+    <string name="real_light_on">真实光源：已开启</string>
+    <string name="real_light_off">真实光源：已关闭</string>
+
+    <!-- code-20261224-11：录屏胶囊长按菜单 -->
+    <string name="record_menu_high_res">高分辨率</string>
+    <string name="record_menu_high_res_desc">合成时长会增加</string>
+    <string name="record_high_res_on">高分辨率：已开启</string>
+    <string name="record_high_res_off">高分辨率：已关闭</string>
+
     <string name="shortcut_capture">立即截图</string>
     <string name="shortcut_settings">截图设置</string>
 

@@ -31,6 +31,12 @@ final class ShellRecorder {
     /** code-20261223-35：回退最初的 1384×1704 低清规格，优先保证掌机端流畅播放与快速合成。 */
     static final int OUT_W = 1384;
     static final int OUT_H = 1704;
+    static final int OUT_BITRATE = 6_000_000;
+    /** code-20261224-12：高分辨率成片改为设备硬件编码器可支持的同比例上限 2160×2660（30fps），
+     *  合成时旋转编码为 2660×2160 并写旋转信息；只增加停止后的合成耗时，录制规格不变。 */
+    static final int HIGH_OUT_W = 2160;
+    static final int HIGH_OUT_H = 2660;
+    static final int HIGH_OUT_BITRATE = 16_000_000;
     /** 原始主屏硬录码率（只影响 /data/local/tmp 临时 raw，不影响最终带壳文件）。 */
     private static final int BITRATE_MAIN = 12_000_000;
     /** code-20261223-36：副屏并发 raw 截帧路数；6 路实测约 15fps，兼顾流畅度与游戏性能。 */
@@ -153,8 +159,15 @@ final class ShellRecorder {
                 closeQuietly(dualPfd);
                 dualPfd = svc.openDualMirrorFile();
                 if (dualPfd == null) throw new IOException("openDualMirrorFile returned null");
+                final boolean highRes = CaptureController.isRecordHighRes(ctx);
+                final int outW = highRes ? HIGH_OUT_W : OUT_W;
+                final int outH = highRes ? HIGH_OUT_H : OUT_H;
+                final int outBitrate = highRes ? HIGH_OUT_BITRATE : OUT_BITRATE;
+                Log.i(TAG, "compose spec " + outW + "x" + outH + " bitrate=" + outBitrate
+                        + " highRes=" + highRes);
                 DualScreenCompositor compositor = new DualScreenCompositor(
-                        ctx, color, dualPfd, outputPfd.getFileDescriptor(), pct -> progress = pct);
+                        ctx, color, dualPfd, outputPfd.getFileDescriptor(), pct -> progress = pct,
+                        outW, outH, outBitrate);
                 boolean composed = compositor.compose();
                 if (composed) {
                     ok = true;
@@ -245,9 +258,15 @@ final class ShellRecorder {
             if (subLen <= 0) {
                 throw new IOException("sub recording empty: " + subLen);
             }
+            final boolean highRes = CaptureController.isRecordHighRes(ctx);
+            final int outW = highRes ? HIGH_OUT_W : OUT_W;
+            final int outH = highRes ? HIGH_OUT_H : OUT_H;
+            final int outBitrate = highRes ? HIGH_OUT_BITRATE : OUT_BITRATE;
+            Log.i(TAG, "compose spec " + outW + "x" + outH + " bitrate=" + outBitrate
+                    + " highRes=" + highRes);
             DualScreenCompositor compositor = new DualScreenCompositor(
                     ctx, color, mainPfd, subPfd, outputPfd.getFileDescriptor(), subTrimUs,
-                    pct -> progress = pct);
+                    pct -> progress = pct, outW, outH, outBitrate);
             boolean composed = compositor.compose();
             if (composed) {
                 ok = true;

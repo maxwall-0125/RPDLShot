@@ -120,18 +120,20 @@ public final class FrameComposer {
             drawScreen(canvas, main, mainBox);
             drawScreen(canvas, sub, subBox);
 
-            // 贴预渲染好的玻璃反光贴图（首次会现画并缓存），代替每次实时绘制两层渐变
-            Bitmap gMain = getGlare(mainBox, true);
-            Bitmap gSub = getGlare(subBox, false);
-            if (gMain != null) {
-                canvas.drawBitmap(gMain, null, mainBox, new Paint(Paint.FILTER_BITMAP_FLAG));
-            } else {
-                drawGlare(canvas, mainBox);
-            }
-            if (gSub != null) {
-                canvas.drawBitmap(gSub, null, subBox, new Paint(Paint.FILTER_BITMAP_FLAG));
-            } else {
-                drawGlare(canvas, subBox);
+            // 贴预渲染好的玻璃反光贴图（首次会现画并缓存）；「真实光源」关闭时跳过，屏幕区保持纯画面无高光。
+            if (CaptureController.isRealLight(ctx)) {
+                Bitmap gMain = getGlare(mainBox, true);
+                Bitmap gSub = getGlare(subBox, false);
+                if (gMain != null) {
+                    canvas.drawBitmap(gMain, null, mainBox, new Paint(Paint.FILTER_BITMAP_FLAG));
+                } else {
+                    drawGlare(canvas, mainBox);
+                }
+                if (gSub != null) {
+                    canvas.drawBitmap(gSub, null, subBox, new Paint(Paint.FILTER_BITMAP_FLAG));
+                } else {
+                    drawGlare(canvas, subBox);
+                }
             }
 
             return frame;
@@ -209,8 +211,9 @@ public final class FrameComposer {
             float sy = outH / BASE_H;
             RectF mainBox = scaleBox(MAIN_BOX, sx, sy);
             RectF subBox = scaleBox(SUB_BOX, sx, sy);
-            Bitmap gMain = buildScaledGlare(mainBox);
-            Bitmap gSub = buildScaledGlare(subBox);
+            boolean realLight = CaptureController.isRealLight(ctx);
+            Bitmap gMain = realLight ? buildScaledGlare(mainBox) : null;
+            Bitmap gSub = realLight ? buildScaledGlare(subBox) : null;
             return new VideoRenderer(base, mainBox, subBox, gMain, gSub);
         } catch (Throwable t) {
             Log.e(TAG, "create video renderer failed", t);
@@ -280,18 +283,20 @@ public final class FrameComposer {
             bc.drawRect(mainBox, black);
             bc.drawRect(subBox, black);
 
-            glare = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
-            Canvas gc = new Canvas(glare);
-            Paint gp = new Paint(Paint.FILTER_BITMAP_FLAG);
-            Bitmap gMain = buildScaledGlare(mainBox);
-            Bitmap gSub = buildScaledGlare(subBox);
-            if (gMain != null) {
-                gc.drawBitmap(gMain, null, mainBox, gp);
-                gMain.recycle();
-            }
-            if (gSub != null) {
-                gc.drawBitmap(gSub, null, subBox, gp);
-                gSub.recycle();
+            if (CaptureController.isRealLight(ctx)) {
+                glare = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+                Canvas gc = new Canvas(glare);
+                Paint gp = new Paint(Paint.FILTER_BITMAP_FLAG);
+                Bitmap gMain = buildScaledGlare(mainBox);
+                Bitmap gSub = buildScaledGlare(subBox);
+                if (gMain != null) {
+                    gc.drawBitmap(gMain, null, mainBox, gp);
+                    gMain.recycle();
+                }
+                if (gSub != null) {
+                    gc.drawBitmap(gSub, null, subBox, gp);
+                    gSub.recycle();
+                }
             }
             return new VideoTemplate(base, glare, mainBox, subBox, outW, outH);
         } catch (Throwable t) {

@@ -15,6 +15,7 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -27,6 +28,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.lang.reflect.Method;
@@ -36,6 +39,8 @@ import androidx.core.content.ContextCompat;
 import org.lsposed.hiddenapibypass.HiddenApiBypass;
 
 /**
+ * code-20261224-11：长按录屏胶囊弹出与截图悬浮球一致的菜单，可切换「高分辨率」成片（2768×3408 / 30fps，仅在停止后合成时生效，合成时长会增加）。
+ *
  * code-20261224-01：录屏胶囊与截图悬浮球互斥，重叠时自动挪开并保留 10dp 间距，避免误触。
  *
  * code-20261223-39：录屏胶囊保留在屏幕实时显示计时，但通过 SKIP_SCREENSHOT 排除在屏幕录制/截图之外，成品视频不再出现胶囊。
@@ -78,6 +83,12 @@ public class RecordBallService extends Service {
     private float downRawX, downRawY;
     private int startX, startY;
     private boolean moved;
+    /** code-20261224-11：长按菜单状态，交互阈值与截图悬浮球一致（480ms / 8dp）。 */
+    private View menu;
+    private WindowManager.LayoutParams menuParams;
+    private View menuScrim;
+    private boolean longPressFired;
+    private Runnable longPressRunnable;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -173,6 +184,7 @@ public class RecordBallService extends Service {
         String action = intent == null ? "show" : intent.getAction();
         if ("hide".equals(action)) {
             showing = false;
+            removeMenu();
             removeBall();
             handler.removeCallbacksAndMessages(null);
             stopForeground(true);
@@ -194,6 +206,7 @@ public class RecordBallService extends Service {
     public void onDestroy() {
         showing = false;
         handler.removeCallbacksAndMessages(null);
+        removeMenu();
         removeBall();
         if (instance == this) {
             instance = null;
@@ -255,6 +268,15 @@ public class RecordBallService extends Service {
                     startX = ballParams.x;
                     startY = ballParams.y;
                     moved = false;
+                    longPressFired = false;
+                    cancelLongPress();
+                    longPressRunnable = () -> {
+                        if (!moved) {
+                            longPressFired = true;
+                            showMenu();
+                        }
+                    };
+                    handler.postDelayed(longPressRunnable, 480);
                     ballParams.alpha = ALPHA_NORMAL;
                     try {
                         wm.updateViewLayout(ball, ballParams);
@@ -267,6 +289,8 @@ public class RecordBallService extends Service {
                     float dy = e.getRawY() - downRawY;
                     if (!moved && Math.hypot(dx, dy) > dp(8)) {
                         moved = true;
+                        cancelLongPress();
+                        removeMenu();
                     }
                     if (moved) {
                         ballParams.x = startX + (int) dx;
@@ -283,12 +307,13 @@ public class RecordBallService extends Service {
 
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    cancelLongPress();
                     if (moved) {
                         dockToEdge();
                         savePosition();
                     } else {
                         applyDockAlpha();
-                        if (e.getAction() == MotionEvent.ACTION_UP) {
+                        if (e.getAction() == MotionEvent.ACTION_UP && !longPressFired) {
                             onBallClick();
                         }
                     }
@@ -308,7 +333,7 @@ public class RecordBallService extends Service {
                 applyDockAlpha();
                 savePosition();
             }
-            applySkipScreenshot(0);
+            applySkipScreenshot(ball, 0);
         } catch (Exception e) {
             showing = false;
             Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
@@ -331,17 +356,17 @@ public class RecordBallService extends Service {
     }
 
     /** code-20261223-39：给胶囊窗口的 SurfaceControl 加 SKIP_SCREENSHOT，界面可见但不进录屏/截图。 */
-    private void applySkipScreenshot(int attempt) {
+    private void applySkipScreenshot(View target, int attempt) {
         ensureHiddenApiExempt();
-        if (ball == null) {
+        if (target == null) {
             return;
         }
-        ball.post(() -> {
-            if (ball == null) {
+        target.post(() -> {
+            if (target.getWindowToken() == null) {
                 return;
             }
             try {
-                Object root = ball.getRootSurfaceControl();
+                Object root = target.getRootSurfaceControl();
                 if (root == null) {
                     throw new IllegalStateException("root surface control is null");
                 }
@@ -359,13 +384,155 @@ public class RecordBallService extends Service {
             } catch (Throwable t) {
                 Log.e("RPDLShot", "RecordBall skipScreenshot attempt=" + attempt + " failed", t);
                 if (attempt < 5) {
-                    handler.postDelayed(() -> applySkipScreenshot(attempt + 1), 120);
+                    handler.postDelayed(() -> applySkipScreenshot(target, attempt + 1), 120);
                 }
             }
         });
     }
 
+    private void cancelLongPress() {
+        if (longPressRunnable != null) {
+            handler.removeCallbacks(longPressRunnable);
+        }
+    }
+
+    // ---------------- 长按菜单（code-20261224-11） ----------------
+
+    /** 长按胶囊弹出菜单：样式与截图悬浮球长按菜单一致，提供「高分辨率」成片开关。 */
+    private void showMenu() {
+        if (menu != null) {
+            removeMenu();
+            return;
+        }
+        boolean enabled = CaptureController.isRecordHighRes(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF2132234);
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(dp(1), 0x556BE4CA);
+        box.setBackground(bg);
+        int pad = dp(6);
+        box.setPadding(pad, pad, pad, pad);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(10), dp(14), dp(10));
+        row.setBackgroundColor(0x00000000);
+        row.setOnClickListener(v -> {
+            boolean now = !CaptureController.isRecordHighRes(this);
+            CaptureController.setRecordHighRes(this, now);
+            removeMenu();
+            Toast.makeText(this, now ? R.string.record_high_res_on
+                    : R.string.record_high_res_off, Toast.LENGTH_SHORT).show();
+        });
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(R.string.record_menu_high_res);
+        title.setTextColor(0xFFE8EEF5);
+        title.setTextSize(15);
+        texts.addView(title, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        TextView desc = new TextView(this);
+        desc.setText(R.string.record_menu_high_res_desc);
+        desc.setTextColor(0xA8C3D2E0);
+        desc.setTextSize(12);
+        desc.setPadding(0, dp(2), 0, 0);
+        texts.addView(desc, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView check = new TextView(this);
+        check.setText(enabled ? "✓" : "");
+        check.setTextColor(0xFF6BE4CA);
+        check.setTextSize(16);
+        check.setPadding(dp(8), 0, 0, 0);
+        row.addView(check, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        box.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        menuParams = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        menuParams.gravity = Gravity.TOP | Gravity.START;
+        int menuW = dp(168);
+        int menuH = dp(82);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        menuParams.x = Math.max(dp(8), Math.min(ballParams.x, screenW - menuW - dp(8)));
+        int above = ballParams.y - menuH - dp(8);
+        int below = ballParams.y + ballParams.height + dp(8);
+        menuParams.y = above >= dp(8) ? above : Math.min(below, screenH - menuH - dp(8));
+        menuParams.y = Math.max(dp(8), menuParams.y);
+
+        menuScrim = new View(this);
+        menuScrim.setBackgroundColor(Color.TRANSPARENT);
+        WindowManager.LayoutParams scrimParams = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        scrimParams.gravity = Gravity.TOP | Gravity.START;
+        menuScrim.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                removeMenu();
+            }
+            return true;
+        });
+        try {
+            wm.addView(menuScrim, scrimParams);
+            applySkipScreenshot(menuScrim, 0);
+        } catch (Exception e) {
+            menuScrim = null;
+        }
+
+        menu = box;
+        try {
+            wm.addView(menu, menuParams);
+            applySkipScreenshot(menu, 0);
+        } catch (Exception e) {
+            menu = null;
+            Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void removeMenu() {
+        if (menu != null) {
+            try {
+                wm.removeView(menu);
+            } catch (Exception ignored) {
+            }
+            menu = null;
+        }
+        if (menuScrim != null) {
+            try {
+                wm.removeView(menuScrim);
+            } catch (Exception ignored) {
+            }
+            menuScrim = null;
+        }
+    }
+
     private void removeBall() {
+        removeMenu();
         if (ball != null) {
             try {
                 wm.removeView(ball);

@@ -50,12 +50,14 @@ final class DualScreenCompositor {
     static final int OUT_W = ShellRecorder.OUT_W;
     static final int OUT_H = ShellRecorder.OUT_H;
     static final int OUT_FPS = 30;
-    static final int OUT_BITRATE = 6_000_000;
+    static final int OUT_BITRATE = ShellRecorder.OUT_BITRATE;
     /** code-20261224-09：方案 A 单路 1920×2040 中，上方主屏 1920×1080，下方副屏 1280×960 居中。 */
     private static final float DUAL_MAIN_H = 1080f;
     private static final float DUAL_SUB_W = 1280f;
     private static final int EGL_RECORDABLE_ANDROID = 0x3142;
     private static final long NO_FRAME = Long.MIN_VALUE;
+    /** code-20261224-12：本机硬件编码器（AVC/HEVC）短边上限 2160；高分辨率成片超限时旋转 90° 编码并写旋转信息。 */
+    private static final int ENCODER_MAX_SHORT_SIDE = 2160;
 
     interface ProgressListener {
         void onProgress(int percent);
@@ -105,6 +107,14 @@ final class DualScreenCompositor {
     private final FileDescriptor outFd;
     private final long subTrimUs;
     private final ProgressListener progressListener;
+    /** code-20261224-11：成片输出规格（默认 1384×1704/6Mbps，可选高分辨率 2160×2660/16Mbps）。 */
+    private final int outW;
+    private final int outH;
+    private final int outBitrate;
+    /** code-20261224-12：编码器实际输入尺寸；竖屏高分辨率时旋转为横向编码。 */
+    private final boolean rotateOutput;
+    private final int encW;
+    private final int encH;
 
     private FrameComposer.VideoTemplate template;
     private VideoStream main;
@@ -137,12 +147,26 @@ final class DualScreenCompositor {
     private int oesMatrixLoc;
     private int baseTexId;
     private int glareTexId;
+    /** code-20261224-13：「真实光源」关闭时模板不生成反光，上传/绘制阶段一并跳过。 */
+    private boolean hasGlare;
+    /** code-20261224-12：高分辨率旋转编码用的离屏画布（按 outW×outH 竖屏合成，再旋转输出到编码器）。 */
+    private int fboId;
+    private int fboTexId;
     private FloatBuffer fullQuad2d;
     private FloatBuffer fullQuadStandard;
+    private FloatBuffer fullQuadRotated;
 
     DualScreenCompositor(Context ctx, int color, ParcelFileDescriptor mainPfd,
                          ParcelFileDescriptor subPfd, FileDescriptor outFd, long subTrimUs,
                          ProgressListener progressListener) {
+        this(ctx, color, mainPfd, subPfd, outFd, subTrimUs, progressListener,
+                OUT_W, OUT_H, OUT_BITRATE);
+    }
+
+    DualScreenCompositor(Context ctx, int color, ParcelFileDescriptor mainPfd,
+                         ParcelFileDescriptor subPfd, FileDescriptor outFd, long subTrimUs,
+                         ProgressListener progressListener,
+                         int outW, int outH, int outBitrate) {
         this.ctx = ctx.getApplicationContext();
         this.color = color;
         this.mainPfd = mainPfd;
@@ -152,11 +176,24 @@ final class DualScreenCompositor {
         this.outFd = outFd;
         this.subTrimUs = Math.max(0L, subTrimUs);
         this.progressListener = progressListener;
+        this.outW = outW;
+        this.outH = outH;
+        this.outBitrate = outBitrate;
+        this.rotateOutput = outH > ENCODER_MAX_SHORT_SIDE;
+        this.encW = rotateOutput ? outH : outW;
+        this.encH = rotateOutput ? outW : outH;
     }
 
     /** code-20261224-09：方案 A 单路输入构造（1920×2040 双屏拼接流，内部裁出上下屏）。 */
     DualScreenCompositor(Context ctx, int color, ParcelFileDescriptor dualPfd,
                          FileDescriptor outFd, ProgressListener progressListener) {
+        this(ctx, color, dualPfd, outFd, progressListener, OUT_W, OUT_H, OUT_BITRATE);
+    }
+
+    /** code-20261224-11：方案 A 单路输入 + 可配置成片规格。 */
+    DualScreenCompositor(Context ctx, int color, ParcelFileDescriptor dualPfd,
+                         FileDescriptor outFd, ProgressListener progressListener,
+                         int outW, int outH, int outBitrate) {
         this.ctx = ctx.getApplicationContext();
         this.color = color;
         this.mainPfd = null;
@@ -166,13 +203,19 @@ final class DualScreenCompositor {
         this.outFd = outFd;
         this.subTrimUs = 0L;
         this.progressListener = progressListener;
+        this.outW = outW;
+        this.outH = outH;
+        this.outBitrate = outBitrate;
+        this.rotateOutput = outH > ENCODER_MAX_SHORT_SIDE;
+        this.encW = rotateOutput ? outH : outW;
+        this.encH = rotateOutput ? outW : outH;
     }
 
     /** 执行完整合成；成功返回 true。异常由调用方捕获并提示失败。 */
     boolean compose() throws Exception {
         boolean ok = false;
         try {
-            template = FrameComposer.createVideoTemplate(ctx, color, OUT_W, OUT_H);
+            template = FrameComposer.createVideoTemplate(ctx, color, outW, outH);
             if (template == null) {
                 throw new IOException("frame template unavailable");
             }
@@ -213,7 +256,9 @@ final class DualScreenCompositor {
             long frameIntervalUs = 1_000_000L / OUT_FPS;
             if (singleDual) {
                 Log.i(TAG, "compositing plan-A single " + dual.width + "x" + dual.height
-                        + " -> " + OUT_W + "x" + OUT_H + ", frames=" + totalFrames
+                        + " -> display " + outW + "x" + outH
+                        + ", encode " + encW + "x" + encH + (rotateOutput ? " rot=90" : " rot=0")
+                        + ", frames=" + totalFrames
                         + ", raw dur=" + (durationUs / 1000) + "ms");
             } else {
                 Log.i(TAG, "compositing " + totalFrames + " frames, raw dur="
@@ -253,10 +298,10 @@ final class DualScreenCompositor {
 
     private void startEncoder() throws Exception {
         MediaFormat format = MediaFormat.createVideoFormat(
-                MediaFormat.MIMETYPE_VIDEO_AVC, OUT_W, OUT_H);
+                MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        format.setInteger(MediaFormat.KEY_BIT_RATE, OUT_BITRATE);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, outBitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, OUT_FPS);
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
@@ -264,6 +309,11 @@ final class DualScreenCompositor {
         inputSurface = codec.createInputSurface();
         codec.start();
         muxer = new MediaMuxer(outFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        // code-20261224-12：编码器短边上限 2160，高分辨率 2160×2660 旋转为 2660×2160 编码，
+        // 写入 90° 旋转信息，播放时自动还原为竖屏 2160×2660。
+        if (rotateOutput) {
+            muxer.setOrientationHint(90);
+        }
     }
 
     /** 先建立离屏 pbuffer GL 上下文（供解码器纹理与模板上传），编码器就绪后再切到其输入 Surface。 */
@@ -386,11 +436,46 @@ final class DualScreenCompositor {
         GLES20.glGenTextures(2, textures, 0);
         baseTexId = textures[0];
         glareTexId = textures[1];
+
+        if (rotateOutput) {
+            // 编码器只能接收 2660×2160 横向画面；先在离屏 FBO 按 2160×2660 竖屏合成，
+            // 再整幅逆时针旋转 90° 输出到编码器，配合 muxer 的 90° 旋转信息还原为竖屏。
+            fullQuadRotated = makeFloatBuffer(new float[]{
+                    -1f, -1f, 0f, 1f,
+                    1f, -1f, 0f, 0f,
+                    -1f, 1f, 1f, 1f,
+                    1f, 1f, 1f, 0f
+            });
+            int[] fboTex = new int[1];
+            GLES20.glGenTextures(1, fboTex, 0);
+            fboTexId = fboTex[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTexId);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
+                    outW, outH, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+            int[] fbo = new int[1];
+            GLES20.glGenFramebuffers(1, fbo, 0);
+            fboId = fbo[0];
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboId);
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER,
+                    GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, fboTexId, 0);
+            int status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER);
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                throw new IOException("fbo incomplete: 0x" + Integer.toHexString(status));
+            }
+        }
     }
 
     private void uploadTemplate() {
         uploadBitmapTexture(baseTexId, template.base);
-        uploadBitmapTexture(glareTexId, template.glare);
+        hasGlare = template.glare != null;
+        if (hasGlare) {
+            uploadBitmapTexture(glareTexId, template.glare);
+        }
         // 位图已上传到 GL 纹理，可立即回收释放内存
         template.recycle();
     }
@@ -670,23 +755,34 @@ final class DualScreenCompositor {
     }
 
     private void drawFrame(long ptsNs) throws IOException {
-        GLES20.glViewport(0, 0, OUT_W, OUT_H);
-        GLES20.glClearColor(0f, 0f, 0f, 1f);
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        drawFrameCommon(ptsNs, false);
+    }
 
-        GLES20.glDisable(GLES20.GL_BLEND);
-        draw2d(baseTexId, fullQuad2d);
-        if (main != null && main.hasFrame) {
-            drawOes(main, template.mainBox);
-        }
-        if (sub != null && sub.hasFrame) {
-            drawOes(sub, template.subBox);
-        }
+    private void drawFrameDualMirror(long ptsNs) throws IOException {
+        drawFrameCommon(ptsNs, true);
+    }
 
-        GLES20.glEnable(GLES20.GL_BLEND);
-        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
-        draw2d(glareTexId, fullQuad2d);
-        GLES20.glDisable(GLES20.GL_BLEND);
+    private void drawFrameCommon(long ptsNs, boolean dualMirror) throws IOException {
+        if (rotateOutput) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboId);
+            GLES20.glViewport(0, 0, outW, outH);
+            GLES20.glClearColor(0f, 0f, 0f, 1f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            drawScene(dualMirror);
+
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glViewport(0, 0, encW, encH);
+            GLES20.glClearColor(0f, 0f, 0f, 1f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            GLES20.glDisable(GLES20.GL_BLEND);
+            draw2d(fboTexId, fullQuadRotated);
+        } else {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glViewport(0, 0, outW, outH);
+            GLES20.glClearColor(0f, 0f, 0f, 1f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            drawScene(dualMirror);
+        }
 
         EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, ptsNs);
         if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
@@ -696,34 +792,34 @@ final class DualScreenCompositor {
         drainEncoder(false);
     }
 
-    private void drawFrameDualMirror(long ptsNs) throws IOException {
-        GLES20.glViewport(0, 0, OUT_W, OUT_H);
-        GLES20.glClearColor(0f, 0f, 0f, 1f);
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-
+    private void drawScene(boolean dualMirror) {
         GLES20.glDisable(GLES20.GL_BLEND);
         draw2d(baseTexId, fullQuad2d);
-        if (dual != null && dual.hasFrame) {
-            float vh = dual.height;
-            float vw = dual.width;
-            // 1920×2040 拼接：顶部 1920×1080 为主屏；底部 1280×960 居中（左右各 320 黑边）。
-            float midV = 1f - (DUAL_MAIN_H / vh);
-            float subLeftU = (vw - DUAL_SUB_W) * 0.5f / vw;
-            drawOesCropped(dual, template.mainBox, 0f, midV, 1f, 1f);
-            drawOesCropped(dual, template.subBox, subLeftU, 0f, 1f - subLeftU, midV);
+        if (dualMirror) {
+            if (dual != null && dual.hasFrame) {
+                float vh = dual.height;
+                float vw = dual.width;
+                // 1920×2040 拼接：顶部 1920×1080 为主屏；底部 1280×960 居中（左右各 320 黑边）。
+                float midV = 1f - (DUAL_MAIN_H / vh);
+                float subLeftU = (vw - DUAL_SUB_W) * 0.5f / vw;
+                drawOesCropped(dual, template.mainBox, 0f, midV, 1f, 1f);
+                drawOesCropped(dual, template.subBox, subLeftU, 0f, 1f - subLeftU, midV);
+            }
+        } else {
+            if (main != null && main.hasFrame) {
+                drawOes(main, template.mainBox);
+            }
+            if (sub != null && sub.hasFrame) {
+                drawOes(sub, template.subBox);
+            }
         }
 
-        GLES20.glEnable(GLES20.GL_BLEND);
-        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
-        draw2d(glareTexId, fullQuad2d);
-        GLES20.glDisable(GLES20.GL_BLEND);
-
-        EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, ptsNs);
-        if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
-            throw new RuntimeException("eglSwapBuffers failed: 0x"
-                    + Integer.toHexString(EGL14.eglGetError()));
+        if (hasGlare) {
+            GLES20.glEnable(GLES20.GL_BLEND);
+            GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+            draw2d(glareTexId, fullQuad2d);
+            GLES20.glDisable(GLES20.GL_BLEND);
         }
-        drainEncoder(false);
     }
 
     private void draw2d(int texId, FloatBuffer quad) {
@@ -750,10 +846,10 @@ final class DualScreenCompositor {
     /** 按逻辑纹理坐标子区域（u0,v0 左下 → u1,v1 右上）把 OES 帧绘制到模板屏框。 */
     private void drawOesCropped(VideoStream s, RectF box,
                                 float u0, float v0, float u1, float v1) {
-        float x0 = box.left / OUT_W * 2f - 1f;
-        float x1 = box.right / OUT_W * 2f - 1f;
-        float yTop = 1f - box.top / OUT_H * 2f;
-        float yBottom = 1f - box.bottom / OUT_H * 2f;
+        float x0 = box.left / outW * 2f - 1f;
+        float x1 = box.right / outW * 2f - 1f;
+        float yTop = 1f - box.top / outH * 2f;
+        float yBottom = 1f - box.bottom / outH * 2f;
         FloatBuffer quad = makeFloatBuffer(new float[]{
                 x0, yBottom, u0, v0,
                 x1, yBottom, u1, v0,
@@ -892,6 +988,11 @@ final class DualScreenCompositor {
         }
         try {
             if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+                try {
+                    if (fboId != 0) GLES20.glDeleteFramebuffers(1, new int[]{fboId}, 0);
+                    if (fboTexId != 0) GLES20.glDeleteTextures(1, new int[]{fboTexId}, 0);
+                } catch (Throwable ignored) {
+                }
                 EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE,
                         EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
                 if (eglSurface != EGL14.EGL_NO_SURFACE) {
@@ -912,6 +1013,9 @@ final class DualScreenCompositor {
         eglConfig = null;
         eglContext = EGL14.EGL_NO_CONTEXT;
         eglDisplay = EGL14.EGL_NO_DISPLAY;
+        fboId = 0;
+        fboTexId = 0;
+        fullQuadRotated = null;
         try {
             if (texProgram != 0) GLES20.glDeleteProgram(texProgram);
             if (oesProgram != 0) GLES20.glDeleteProgram(oesProgram);

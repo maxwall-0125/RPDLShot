@@ -460,6 +460,15 @@ public class FloatingBallService extends Service {
             triggerCapture(CaptureController.MODE_SUB);
         });
         addDivider(box);
+        boolean realLight = CaptureController.isRealLight(this);
+        addToggleMenuItem(box, R.string.menu_real_light, realLight, v -> {
+            boolean enabled = !CaptureController.isRealLight(FloatingBallService.this);
+            CaptureController.setRealLight(FloatingBallService.this, enabled);
+            removeMenu();
+            Toast.makeText(FloatingBallService.this,
+                    enabled ? R.string.real_light_on : R.string.real_light_off,
+                    Toast.LENGTH_SHORT).show();
+        });
         addMenuItem(box, R.string.menu_settings, v -> {
             removeMenu();
             openMain();
@@ -470,8 +479,9 @@ public class FloatingBallService extends Service {
             stopSelf();
         });
 
+        int menuW = dp(168);
         menuParams = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
+                menuW,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -480,10 +490,9 @@ public class FloatingBallService extends Service {
                 PixelFormat.TRANSLUCENT);
         menuParams.gravity = Gravity.TOP | Gravity.START;
         // 菜单出现在球的上方偏左，避免超出屏幕
-        int menuW = dp(168);
         menuParams.x = Math.max(dp(8), Math.min(ballParams.x,
                 getResources().getDisplayMetrics().widthPixels - menuW - dp(8)));
-        menuParams.y = Math.max(dp(8), ballParams.y - dp(210));
+        menuParams.y = Math.max(dp(8), ballParams.y - dp(260));
 
         // 先加全屏透明遮罩（z-order 在悬浮球之上、菜单之下）：
         // 菜单窗口带 FLAG_NOT_TOUCH_MODAL，边界外的触摸会穿透；由遮罩接收这些触摸，
@@ -530,6 +539,37 @@ public class FloatingBallService extends Service {
         tv.setOnClickListener(l);
         tv.setBackgroundColor(0x00000000);
         box.addView(tv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** code-20261224-13：带右侧 ✓ 的开关行（「真实光源」）；点击切换后关闭菜单。 */
+    private void addToggleMenuItem(LinearLayout box, int textRes, boolean checked, View.OnClickListener l) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(l);
+
+        TextView title = new TextView(this);
+        title.setText(textRes);
+        title.setTextColor(0xFFE8EEF5);
+        title.setTextSize(15);
+        row.addView(title, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (checked) {
+            TextView check = new TextView(this);
+            check.setText("✓");
+            check.setTextColor(0xFF6BE4CA);
+            check.setTextSize(16);
+            row.addView(check, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        box.addView(row, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
     }

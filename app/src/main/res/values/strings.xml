@@ -5,7 +5,7 @@
 
     <string name="title">RPDLShot  /  Dual Screen Shot</string>
 
-    <string name="status_ready">Shizuku ready. You can capture now.</string>
+    <string name="status_ready">Shizuku ready</string>
     <string name="status_off">Not running</string>
     <string name="status_no_perm">Not authorized</string>
     <string name="shizuku_action">Shizuku authorization</string>
@@ -128,6 +128,9 @@
     <!-- In-app update -->
     <string name="update_section">Update</string>
     <string name="update_auto_switch">Auto check</string>
+<string name="update_auto_on">Auto-check for updates: on</string>
+<string name="update_auto_off">Auto-check for updates: off</string>
+<string name="update_version_a11y">Version %1$s, tap to check for updates, long-press to toggle auto-check</string>
     <string name="update_check_button">Check for updates</string>
     <string name="update_version_label">Version %1$s</string>
     <string name="update_latest">You are on the latest version.</string>

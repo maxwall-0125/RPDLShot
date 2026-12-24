@@ -93,8 +93,6 @@ public class MainActivity extends Activity {
     private Switch soundSwitch;
     private Switch frameSwitch;
     private Switch frameOnlySwitch;
-    private Switch autoUpdateSwitch;
-    private Button checkUpdateBtn;
     private RadioGroup modeRow;
     private RadioGroup colorGroup;
     private TextView colorSoonView;
@@ -465,7 +463,7 @@ public class MainActivity extends Activity {
             // 「上下双屏」图标外框随带壳开关实线/虚线切换
             updateModeCards();
         });
-        frameCard.addView(frameSwitch);
+        frameCard.addView(iconOptionRow(R.drawable.ic_opt_frame, frameSwitch));
 
         frameCard.addView(divider());
 
@@ -477,7 +475,7 @@ public class MainActivity extends Activity {
                     .edit().putBoolean(CaptureController.KEY_FRAME_ONLY, on).apply();
             tintSwitch(frameOnlySwitch, on);
         });
-        frameCard.addView(frameOnlySwitch);
+        frameCard.addView(iconOptionRow(R.drawable.ic_opt_only_image, frameOnlySwitch));
         leftCol.addView(frameCard, colCardLp());
 
         // ---------- 卡片：外壳颜色 ----------
@@ -566,7 +564,7 @@ public class MainActivity extends Activity {
                 .getBoolean(CaptureController.KEY_BALL, false);
         ballSwitch.setChecked(ballEnabledInit && Settings.canDrawOverlays(this));
         ballSwitch.setOnCheckedChangeListener(this::onBallToggle);
-        prefCard.addView(ballSwitch);
+        prefCard.addView(iconOptionRow(R.drawable.ic_opt_ball, ballSwitch));
 
         prefCard.addView(divider());
 
@@ -578,7 +576,7 @@ public class MainActivity extends Activity {
                     .edit().putBoolean(CaptureController.KEY_SOUND, on).apply();
             tintSwitch(soundSwitch, on);
         });
-        prefCard.addView(soundSwitch);
+        prefCard.addView(iconOptionRow(R.drawable.ic_opt_sound, soundSwitch));
         rightCol.addView(prefCard, colCardLp());
 
         // ---------- 底部通栏：更新 + 说明 并排 ----------
@@ -586,57 +584,62 @@ public class MainActivity extends Activity {
         strip.setOrientation(LinearLayout.HORIZONTAL);
         strip.setPadding(pad, dp(2), pad, dp(2));
 
-        // 更新卡：版本号 + 检查更新 + 自动检查同一行
+        // 更新卡：版本号即更新入口（单击检查更新，长按切换自动检查更新）
         LinearLayout updCard = newCard();
         updCard.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout updRow = new LinearLayout(this);
         updRow.setOrientation(LinearLayout.HORIZONTAL);
         updRow.setGravity(Gravity.CENTER_VERTICAL);
 
+        // 20261224-18：「当前版本」前同样加灰色小图标，左边缘与上方选项图标纵向对齐
+        ImageView versionIcon = new ImageView(this);
+        versionIcon.setImageResource(R.drawable.ic_opt_version);
+        versionIcon.setColorFilter(TEXT_HINT);
+        versionIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        updRow.addView(versionIcon, new LinearLayout.LayoutParams(dp(19), dp(19)));
+
         TextView versionView = new TextView(this);
         versionView.setTextSize(14);
+        // 20261224-21：「版本」二字恢复灰色，仅版本号用青绿色提示可点击检查更新
         versionView.setTextColor(TEXT_SUB);
         versionView.setSingleLine(true);
-        versionView.setText(getString(R.string.update_version_label,
-                BuildConfig.VERSION_NAME));
-        updRow.addView(versionView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        checkUpdateBtn = new Button(this);
-        checkUpdateBtn.setText(R.string.update_check_button);
-        checkUpdateBtn.setTextSize(13);
-        checkUpdateBtn.setTextColor(ACCENT);
-        // 20261223-09：只保留文字，去掉按钮描边框
-        checkUpdateBtn.setBackground(null);
-        checkUpdateBtn.setAllCaps(false);
-        checkUpdateBtn.setElevation(0);
-        checkUpdateBtn.setStateListAnimator(null);
-        checkUpdateBtn.setMinWidth(0);
-        checkUpdateBtn.setPadding(dp(4), 0, dp(4), 0);
-        checkUpdateBtn.setOnClickListener(v -> checkForUpdate(true));
-        LinearLayout.LayoutParams chkLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
-        chkLp.leftMargin = dp(6);
-        updRow.addView(checkUpdateBtn, chkLp);
-
-        // 版本号与检查更新靠拢，自动检查仍贴右
-        View updSpacer = new View(this);
-        updRow.addView(updSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
-
-        autoUpdateSwitch = newSwitch(R.string.update_auto_switch);
-        autoUpdateSwitch.setTextSize(13);
-        autoUpdateSwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
-                .getBoolean(CaptureController.KEY_AUTO_UPDATE, true));
-        autoUpdateSwitch.setOnCheckedChangeListener((b, on) -> {
+        String versionLabel = getString(R.string.update_version_label,
+                BuildConfig.VERSION_NAME);
+        String versionText = BuildConfig.VERSION_NAME;
+        int versionStart = versionLabel.indexOf(versionText);
+        if (versionStart >= 0) {
+            SpannableStringBuilder versionSpan = new SpannableStringBuilder(versionLabel);
+            versionSpan.setSpan(new ForegroundColorSpan(TEXT_SUB), 0, versionStart,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            versionSpan.setSpan(new ForegroundColorSpan(ACCENT), versionStart, versionLabel.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            versionView.setText(versionSpan);
+        } else {
+            versionView.setText(versionLabel);
+        }
+        // 20261224-19：去掉「检查更新」「自动检查」两个独立入口；
+        // 单击版本号检查更新，长按版本号切换自动检查更新
+        versionView.setGravity(Gravity.CENTER_VERTICAL);
+        versionView.setMinHeight(dp(42));
+        versionView.setClickable(true);
+        versionView.setOnClickListener(v -> checkForUpdate(true));
+        versionView.setOnLongClickListener(v -> {
+            boolean auto = !getSharedPreferences(CaptureController.PREFS, 0)
+                    .getBoolean(CaptureController.KEY_AUTO_UPDATE, true);
             getSharedPreferences(CaptureController.PREFS, 0)
-                    .edit().putBoolean(CaptureController.KEY_AUTO_UPDATE, on).apply();
-            tintSwitch(autoUpdateSwitch, on);
+                    .edit().putBoolean(CaptureController.KEY_AUTO_UPDATE, auto).apply();
+            Toast.makeText(MainActivity.this,
+                    auto ? R.string.update_auto_on : R.string.update_auto_off,
+                    Toast.LENGTH_SHORT).show();
+            return true;
         });
-        LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(42));
-        autoLp.leftMargin = dp(4);
-        updRow.addView(autoUpdateSwitch, autoLp);
+        versionView.setContentDescription(getString(R.string.update_version_a11y,
+                BuildConfig.VERSION_NAME));
+        LinearLayout.LayoutParams verLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        verLp.leftMargin = dp(10);
+        updRow.addView(versionView, verLp);
         updCard.addView(updRow);
 
         // 说明卡：小图标 + 简短步骤 + 可点击复制的路径胶囊
@@ -646,10 +649,13 @@ public class MainActivity extends Activity {
         LinearLayout tileRow = new LinearLayout(this);
         tileRow.setOrientation(LinearLayout.HORIZONTAL);
         tileRow.setGravity(Gravity.CENTER_VERTICAL);
-        tileRow.setPadding(dp(2), dp(2), dp(2), dp(2));
+        // 20261224-16：说明卡小图标与上方选项小图标左边缘、尺寸对齐（卡片内边距 16dp 起，不再额外右缩进）
+        tileRow.setPadding(0, dp(2), dp(2), dp(2));
         ImageView tileIcon = new ImageView(this);
         tileIcon.setImageResource(R.drawable.ic_hint_tile);
-        tileRow.addView(tileIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        // 20261224-21：下拉通知栏图标改为灰色，与副文案一致
+        tileIcon.setColorFilter(TEXT_HINT);
+        tileRow.addView(tileIcon, new LinearLayout.LayoutParams(dp(19), dp(19)));
         TextView tileText = new TextView(this);
         tileText.setText(R.string.hint_tile_short);
         tileText.setTextSize(13);
@@ -664,10 +670,12 @@ public class MainActivity extends Activity {
         LinearLayout pathRow = new LinearLayout(this);
         pathRow.setOrientation(LinearLayout.HORIZONTAL);
         pathRow.setGravity(Gravity.CENTER_VERTICAL);
-        pathRow.setPadding(dp(2), dp(3), dp(2), dp(2));
+        pathRow.setPadding(0, dp(3), dp(2), dp(2));
         ImageView pathIcon = new ImageView(this);
         pathIcon.setImageResource(R.drawable.ic_hint_path);
-        pathRow.addView(pathIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        // 20261224-21：保存到文件夹图标改为灰色，与副文案一致
+        pathIcon.setColorFilter(TEXT_HINT);
+        pathRow.addView(pathIcon, new LinearLayout.LayoutParams(dp(19), dp(19)));
         TextView saveLabel = new TextView(this);
         saveLabel.setText(R.string.hint_save_to);
         saveLabel.setTextSize(13);
@@ -743,7 +751,6 @@ public class MainActivity extends Activity {
         tintSwitch(frameOnlySwitch, frameOnlySwitch.isChecked());
         tintSwitch(ballSwitch, ballSwitch.isChecked());
         tintSwitch(soundSwitch, soundSwitch.isChecked());
-        tintSwitch(autoUpdateSwitch, autoUpdateSwitch.isChecked());
         updateModeCards();
         updateColorCards();
 
@@ -859,6 +866,40 @@ public class MainActivity extends Activity {
         return sw;
     }
 
+    /**
+     * 20261224-15：选项行 = 左侧简约小图标 + 原 Switch（保留主/副文案与开关样式）。
+     * 不改变原有卡片分组、间距与顺序，仅在每个选项前增加功能对应的小图标。
+     */
+    private LinearLayout iconOptionRow(int iconRes, View option) {
+        return iconOptionRow(iconRes, option, 19, true);
+    }
+
+    private LinearLayout iconOptionRow(int iconRes, View option, int iconDp) {
+        return iconOptionRow(iconRes, option, iconDp, true);
+    }
+
+    private LinearLayout iconOptionRow(int iconRes, View option, int iconDp, boolean matchWidth) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                matchWidth ? LinearLayout.LayoutParams.MATCH_PARENT
+                        : LinearLayout.LayoutParams.WRAP_CONTENT, dp(42)));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        // 20261224-16：选项小图标统一为灰色，与开关副文案（TEXT_HINT）颜色一致
+        icon.setColorFilter(TEXT_HINT);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(iconDp), dp(iconDp)));
+        LinearLayout.LayoutParams optLp = matchWidth
+                ? new LinearLayout.LayoutParams(0, dp(42), 1f)
+                : new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, dp(42));
+        optLp.leftMargin = dp(10);
+        row.addView(option, optLp);
+        return row;
+    }
+
     /** 卡片内区块小标题。 */
     private TextView cardLabel(int textRes) {
         TextView tv = new TextView(this);
@@ -967,7 +1008,8 @@ public class MainActivity extends Activity {
             shizukuBtn.setVisibility(View.VISIBLE);
         } else {
             statusView.setText(R.string.status_ready);
-            statusView.setTextColor(ACCENT);
+            // 20261224-22：就绪态改为灰色；未运行（STATE_OFF）与未授权（STATE_NO_PERM）颜色保持不变
+            statusView.setTextColor(TEXT_HINT);
             shizukuBtn.setVisibility(View.GONE);
             // 授权就绪即后台预热截图服务，避免首次按下截图时才冷启动进程
             CaptureController.warmUp(this);

@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261224-13";
+    static final String CODE = "20261224-23";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "Release v1.7.1γ（versionCode 51）：录屏胶囊长按菜单新增「高分辨率」2160×2660 / 30fps 成片选项（录制规格不变，合成时长增加）；截屏悬浮球长按菜单新增「真实光源」开关（默认关闭，关闭时截图与录屏成片均不绘制屏幕显示区域高光，开启恢复原有高光）";
+    static final String NOTE = "正式版 v1.7.1δ（versionCode 52）：主界面「版本」及五个开关选项前新增灰色简约线性小图标，底部说明卡「下拉通知栏」「保存到」图标灰色并与上方图标左对齐；移除独立「检查更新」「自动检查」入口，改为单击青绿色版本号检查更新、长按切换自动检查更新；头部 Shizuku 就绪态简化为灰色「Shizuku 已就绪」，未运行红色与未授权橙色保持不变";
 
     private BuildStamp() {
     }

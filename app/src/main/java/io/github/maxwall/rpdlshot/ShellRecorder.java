@@ -38,6 +38,13 @@ final class ShellRecorder {
     /** screenrecord 自身保护上限；应用在 5 分钟时主动停止。 */
     private static final int RECORD_TIME_LIMIT_SEC = 305;
     static final long MAX_DURATION_MS = 5 * 60 * 1000L;
+    /** code-20261224-09：方案 A 单路双屏镜像虚拟屏（与厂商系统录屏一致，1920×2040），16Mbps 原始硬录。 */
+    private static final boolean USE_DUAL_MIRROR = true;
+    private static final int DUAL_W = 1920;
+    private static final int DUAL_H = 2040;
+    private static final int DUAL_FPS = 30;
+    private static final int BITRATE_DUAL_MIRROR = 16_000_000;
+    private static final String DUAL_DISPLAY_NAME = "Recording Dual Display";
 
     interface Listener {
         void onStarted();
@@ -102,6 +109,7 @@ final class ShellRecorder {
         ICapture svc = null;
         ParcelFileDescriptor mainPfd = null;
         ParcelFileDescriptor subPfd = null;
+        ParcelFileDescriptor dualPfd = null;
         try {
             // 给主界面退到后台留时间，避免把本应用界面录进开头
             Thread.sleep(450);
@@ -110,6 +118,53 @@ final class ShellRecorder {
                 return;
             }
             svc = CaptureController.acquireService(ctx);
+            if (USE_DUAL_MIRROR) {
+                // code-20261224-09：方案 A——由 Shizuku shell 身份的 CaptureService 创建 1920×2040 双屏镜像虚拟屏，
+                // 开始录屏时只跑一路硬件编码，不再同时跑 screenrecord + 副屏镜像两路采集。
+                int rc = svc.startDualMirror(DUAL_W, DUAL_H, DUAL_FPS, BITRATE_DUAL_MIRROR,
+                        0, DUAL_DISPLAY_NAME);
+                if (rc != 0) throw new IOException("dual mirror start failed: " + rc);
+                startElapsedMs = SystemClock.elapsedRealtime();
+                if (listener != null) listener.onStarted();
+                while (running) {
+                    if (SystemClock.elapsedRealtime() - startElapsedMs >= MAX_DURATION_MS) {
+                        hitLimit = true;
+                        break;
+                    }
+                    try {
+                        Thread.sleep(80);
+                    } catch (InterruptedException ie) {
+                        if (!running) break;
+                    }
+                }
+                saving = true;
+                progress = 0;
+                Thread.interrupted();
+                startElapsedMs = 0L;
+                int stopRc = svc.stopDualMirror();
+                Log.i(TAG, "dual mirror stopped rc=" + stopRc);
+                dualPfd = svc.openDualMirrorFile();
+                if (dualPfd == null) throw new IOException("openDualMirrorFile returned null");
+                long dualLen = dualPfd.getStatSize();
+                if (dualLen <= 0) throw new IOException("dual recording empty: " + dualLen);
+                long dualDurUs = probeDurationUs(dualPfd);
+                Log.i(TAG, "plan A raw size=" + dualLen + " dur=" + (dualDurUs / 1000) + "ms");
+                // probe 用的 dup 共享文件偏移，重新打开保证合成解码器从文件头读取。
+                closeQuietly(dualPfd);
+                dualPfd = svc.openDualMirrorFile();
+                if (dualPfd == null) throw new IOException("openDualMirrorFile returned null");
+                DualScreenCompositor compositor = new DualScreenCompositor(
+                        ctx, color, dualPfd, outputPfd.getFileDescriptor(), pct -> progress = pct);
+                boolean composed = compositor.compose();
+                if (composed) {
+                    ok = true;
+                    message = ctx.getString(hitLimit
+                            ? R.string.recording_saved_limit : R.string.recording_saved, fileName);
+                } else {
+                    message = ctx.getString(R.string.recording_failed);
+                }
+                return;
+            }
             // code-20261223-32/36：先起副屏镜像，再起主屏 screenrecord；两路不能同时跑 screenrecord
             int rSub = svc.startSubFrames(SUB_CAPTURE_WORKERS, RECORD_TIME_LIMIT_SEC);
             int rMain = svc.startScreenRecord(CaptureService.ROLE_MAIN,
@@ -212,6 +267,7 @@ final class ShellRecorder {
         } finally {
             closeQuietly(mainPfd);
             closeQuietly(subPfd);
+            closeQuietly(dualPfd);
             if (svc != null) {
                 try {
                     svc.deleteRecordFiles();

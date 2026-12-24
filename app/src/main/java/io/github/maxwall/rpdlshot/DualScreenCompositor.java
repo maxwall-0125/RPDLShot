@@ -51,6 +51,9 @@ final class DualScreenCompositor {
     static final int OUT_H = ShellRecorder.OUT_H;
     static final int OUT_FPS = 30;
     static final int OUT_BITRATE = 6_000_000;
+    /** code-20261224-09：方案 A 单路 1920×2040 中，上方主屏 1920×1080，下方副屏 1280×960 居中。 */
+    private static final float DUAL_MAIN_H = 1080f;
+    private static final float DUAL_SUB_W = 1280f;
     private static final int EGL_RECORDABLE_ANDROID = 0x3142;
     private static final long NO_FRAME = Long.MIN_VALUE;
 
@@ -97,6 +100,8 @@ final class DualScreenCompositor {
     private final int color;
     private final ParcelFileDescriptor mainPfd;
     private final ParcelFileDescriptor subPfd;
+    private final ParcelFileDescriptor dualPfd;
+    private final boolean singleDual;
     private final FileDescriptor outFd;
     private final long subTrimUs;
     private final ProgressListener progressListener;
@@ -104,6 +109,7 @@ final class DualScreenCompositor {
     private FrameComposer.VideoTemplate template;
     private VideoStream main;
     private VideoStream sub;
+    private VideoStream dual;
 
     private MediaCodec codec;
     private Surface inputSurface;
@@ -141,8 +147,24 @@ final class DualScreenCompositor {
         this.color = color;
         this.mainPfd = mainPfd;
         this.subPfd = subPfd;
+        this.dualPfd = null;
+        this.singleDual = false;
         this.outFd = outFd;
         this.subTrimUs = Math.max(0L, subTrimUs);
+        this.progressListener = progressListener;
+    }
+
+    /** code-20261224-09：方案 A 单路输入构造（1920×2040 双屏拼接流，内部裁出上下屏）。 */
+    DualScreenCompositor(Context ctx, int color, ParcelFileDescriptor dualPfd,
+                         FileDescriptor outFd, ProgressListener progressListener) {
+        this.ctx = ctx.getApplicationContext();
+        this.color = color;
+        this.mainPfd = null;
+        this.subPfd = null;
+        this.dualPfd = dualPfd;
+        this.singleDual = true;
+        this.outFd = outFd;
+        this.subTrimUs = 0L;
         this.progressListener = progressListener;
     }
 
@@ -161,40 +183,56 @@ final class DualScreenCompositor {
             textureThread = new HandlerThread("rpdl-tex");
             textureThread.start();
             mainHandler = new Handler(textureThread.getLooper());
-            main = openStream(mainPfd.getFileDescriptor(), "main");
-            sub = openStream(subPfd.getFileDescriptor(), "sub");
-            sub.trimUs = subTrimUs;
-            // code-20261223-31：按分辨率校正上下屏角色。若系统/文件层面把两路原始流装反，
-            // 以物理屏规格判定（主屏 16:9 1920×1080，副屏 4:3 1280×960），避免下屏画面被画进上屏框。
-            if (isSubResolution(main) && isMainResolution(sub)) {
-                Log.w(TAG, "main/sub raw streams swapped, correcting by resolution");
-                VideoStream tmp = main;
-                main = sub;
-                sub = tmp;
+            if (singleDual) {
+                dual = openStream(dualPfd.getFileDescriptor(), "dual");
+            } else {
+                main = openStream(mainPfd.getFileDescriptor(), "main");
+                sub = openStream(subPfd.getFileDescriptor(), "sub");
+                sub.trimUs = subTrimUs;
+                // code-20261223-31：按分辨率校正上下屏角色。若系统/文件层面把两路原始流装反，
+                // 以物理屏规格判定（主屏 16:9 1920×1080，副屏 4:3 1280×960），避免下屏画面被画进上屏框。
+                if (isSubResolution(main) && isMainResolution(sub)) {
+                    Log.w(TAG, "main/sub raw streams swapped, correcting by resolution");
+                    VideoStream tmp = main;
+                    main = sub;
+                    sub = tmp;
+                }
             }
             startEncoder();
             attachEncoderSurface();
 
-            long durationUs = main.durationUs > 0 ? main.durationUs : Math.max(main.durationUs, sub.durationUs);
+            long durationUs = singleDual ? dual.durationUs
+                    : (main.durationUs > 0 ? main.durationUs : Math.max(main.durationUs, sub.durationUs));
             if (durationUs <= 0) {
                 // 个别封装未写 duration：退化为按视频轨时间戳推算的保守值
-                durationUs = Math.max(main.durationUs, sub.durationUs);
+                durationUs = singleDual ? dual.durationUs : Math.max(main.durationUs, sub.durationUs);
                 if (durationUs <= 0) throw new IOException("bad raw duration");
             }
             long totalFramesL = (durationUs + 1_000_000L / OUT_FPS - 1) / (1_000_000L / OUT_FPS);
             int totalFrames = (int) Math.max(1, Math.min(totalFramesL, 20_000));
             long frameIntervalUs = 1_000_000L / OUT_FPS;
-            Log.i(TAG, "compositing " + totalFrames + " frames, raw dur="
-                    + (durationUs / 1000) + "ms, main=" + (main.durationUs / 1000)
-                    + "ms sub=" + (sub.durationUs / 1000) + "ms");
+            if (singleDual) {
+                Log.i(TAG, "compositing plan-A single " + dual.width + "x" + dual.height
+                        + " -> " + OUT_W + "x" + OUT_H + ", frames=" + totalFrames
+                        + ", raw dur=" + (durationUs / 1000) + "ms");
+            } else {
+                Log.i(TAG, "compositing " + totalFrames + " frames, raw dur="
+                        + (durationUs / 1000) + "ms, main=" + (main.durationUs / 1000)
+                        + "ms sub=" + (sub.durationUs / 1000) + "ms");
+            }
 
             long startMs = SystemClock.elapsedRealtime();
             int lastReported = -1;
             for (int i = 0; i < totalFrames; i++) {
                 long targetUs = (long) i * frameIntervalUs;
-                advanceTo(main, targetUs);
-                advanceTo(sub, targetUs);
-                drawFrame(targetUs * 1000L);
+                if (singleDual) {
+                    advanceTo(dual, targetUs);
+                    drawFrameDualMirror(targetUs * 1000L);
+                } else {
+                    advanceTo(main, targetUs);
+                    advanceTo(sub, targetUs);
+                    drawFrame(targetUs * 1000L);
+                }
                 int pct = (int) ((i + 1) * 100L / totalFrames);
                 if (pct != lastReported) {
                     lastReported = pct;
@@ -658,6 +696,36 @@ final class DualScreenCompositor {
         drainEncoder(false);
     }
 
+    private void drawFrameDualMirror(long ptsNs) throws IOException {
+        GLES20.glViewport(0, 0, OUT_W, OUT_H);
+        GLES20.glClearColor(0f, 0f, 0f, 1f);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+
+        GLES20.glDisable(GLES20.GL_BLEND);
+        draw2d(baseTexId, fullQuad2d);
+        if (dual != null && dual.hasFrame) {
+            float vh = dual.height;
+            float vw = dual.width;
+            // 1920×2040 拼接：顶部 1920×1080 为主屏；底部 1280×960 居中（左右各 320 黑边）。
+            float midV = 1f - (DUAL_MAIN_H / vh);
+            float subLeftU = (vw - DUAL_SUB_W) * 0.5f / vw;
+            drawOesCropped(dual, template.mainBox, 0f, midV, 1f, 1f);
+            drawOesCropped(dual, template.subBox, subLeftU, 0f, 1f - subLeftU, midV);
+        }
+
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        draw2d(glareTexId, fullQuad2d);
+        GLES20.glDisable(GLES20.GL_BLEND);
+
+        EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, ptsNs);
+        if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
+            throw new RuntimeException("eglSwapBuffers failed: 0x"
+                    + Integer.toHexString(EGL14.eglGetError()));
+        }
+        drainEncoder(false);
+    }
+
     private void draw2d(int texId, FloatBuffer quad) {
         GLES20.glUseProgram(texProgram);
         GLES20.glUniform1i(texUniformLoc, 0);
@@ -676,15 +744,21 @@ final class DualScreenCompositor {
     }
 
     private void drawOes(VideoStream s, RectF box) {
+        drawOesCropped(s, box, 0f, 0f, 1f, 1f);
+    }
+
+    /** 按逻辑纹理坐标子区域（u0,v0 左下 → u1,v1 右上）把 OES 帧绘制到模板屏框。 */
+    private void drawOesCropped(VideoStream s, RectF box,
+                                float u0, float v0, float u1, float v1) {
         float x0 = box.left / OUT_W * 2f - 1f;
         float x1 = box.right / OUT_W * 2f - 1f;
         float yTop = 1f - box.top / OUT_H * 2f;
         float yBottom = 1f - box.bottom / OUT_H * 2f;
         FloatBuffer quad = makeFloatBuffer(new float[]{
-                x0, yBottom, 0f, 0f,
-                x1, yBottom, 1f, 0f,
-                x0, yTop, 0f, 1f,
-                x1, yTop, 1f, 1f
+                x0, yBottom, u0, v0,
+                x1, yBottom, u1, v0,
+                x0, yTop, u0, v1,
+                x1, yTop, u1, v1
         });
         GLES20.glUseProgram(oesProgram);
         GLES20.glUniform1i(oesUniformLoc, 0);
@@ -805,6 +879,7 @@ final class DualScreenCompositor {
         try {
             if (main != null) releaseStream(main);
             if (sub != null) releaseStream(sub);
+            if (dual != null) releaseStream(dual);
         } catch (Throwable ignored) {
         }
         try {

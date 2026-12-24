@@ -33,6 +33,7 @@ final class DisplayMirrorEncoder {
     private final File outFile;
     private final int mirrorDisplayId;
     private final String displayName;
+    private final int profile;
 
     private MediaCodec codec;
     private Surface inputSurface;
@@ -49,6 +50,13 @@ final class DisplayMirrorEncoder {
 
     DisplayMirrorEncoder(int width, int height, int fps, int bitrate,
                          File outFile, int mirrorDisplayId, String displayName) {
+        this(width, height, fps, bitrate, outFile, mirrorDisplayId, displayName,
+                MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
+    }
+
+    /** code-20261224-08：验证版可指定编码 profile（0 表示交给编码器默认）。 */
+    DisplayMirrorEncoder(int width, int height, int fps, int bitrate,
+                         File outFile, int mirrorDisplayId, String displayName, int profile) {
         this.width = width;
         this.height = height;
         this.fps = fps;
@@ -56,6 +64,7 @@ final class DisplayMirrorEncoder {
         this.outFile = outFile;
         this.mirrorDisplayId = mirrorDisplayId;
         this.displayName = displayName;
+        this.profile = profile;
     }
 
     /** 启动编码器并创建镜像虚拟屏；失败抛异常。 */
@@ -68,10 +77,11 @@ final class DisplayMirrorEncoder {
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-        try {
-            format.setInteger(MediaFormat.KEY_PROFILE,
-                    MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
-        } catch (Throwable ignored) {
+        if (profile != 0) {
+            try {
+                format.setInteger(MediaFormat.KEY_PROFILE, profile);
+            } catch (Throwable ignored) {
+            }
         }
 
         codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);

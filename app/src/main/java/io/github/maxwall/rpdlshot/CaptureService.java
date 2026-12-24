@@ -539,6 +539,50 @@ public final class CaptureService extends ICapture.Stub {
     // 不再走 screencap 逐帧抓屏（吞吐受限、下屏卡顿抽帧），录屏结束也无需再编码 sub.mp4。
     private DisplayMirrorEncoder subMirrorEncoder;
     private volatile long subFirstFrameAbsMs = 0L;
+    private DisplayMirrorEncoder dualMirrorEncoder;
+    private static final String DUAL_MIRROR_MP4_PATH = "/data/local/tmp/rpdl_rec_dual.mp4";
+
+    @Override
+    public synchronized int startDualMirror(int width, int height, int fps, int bitrate,
+                                            int mirrorDisplayId, String displayName) {
+        stopDualMirror();
+        try {
+            File out = new File(DUAL_MIRROR_MP4_PATH);
+            if (out.exists()) out.delete();
+            Log.i(TAG, "startDualMirror uid=" + android.os.Process.myUid()
+                    + " display=" + mirrorDisplayId + "size=" + width + "x" + height);
+            DisplayMirrorEncoder enc = new DisplayMirrorEncoder(width, height, fps, bitrate, out,
+                    mirrorDisplayId, displayName,
+                    android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
+            enc.start();
+            dualMirrorEncoder = enc;
+            return 0;
+        } catch (Throwable t) {
+            dualMirrorEncoder = null;
+            Log.e(TAG, "startDualMirror failed", t);
+            return -1;
+        }
+    }
+
+    @Override
+    public synchronized int stopDualMirror() {
+        DisplayMirrorEncoder enc = dualMirrorEncoder;
+        dualMirrorEncoder = null;
+        if (enc == null) return -1;
+        boolean ok = enc.stop();
+        Log.i(TAG, "stopDualMirror ok=" + ok + " firstFrameAbs=" + enc.getFirstFrameWallMs());
+        return ok ? 0 : -1;
+    }
+
+    @Override
+    public ParcelFileDescriptor openDualMirrorFile() {
+        try {
+            return ParcelFileDescriptor.open(new File(DUAL_MIRROR_MP4_PATH),
+                    ParcelFileDescriptor.MODE_READ_ONLY);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /**
      * 启动副屏镜像硬录。workers / timeLimitSec 保留旧 AIDL 签名以兼容调用方，
@@ -638,6 +682,16 @@ public final class CaptureService extends ICapture.Stub {
         }
         File subMp4 = new File(SUB_MP4_PATH);
         if (subMp4.exists()) subMp4.delete();
+        DisplayMirrorEncoder dual = dualMirrorEncoder;
+        dualMirrorEncoder = null;
+        if (dual != null) {
+            try {
+                dual.stop();
+            } catch (Throwable ignored) {
+            }
+        }
+        File dualMp4 = new File(DUAL_MIRROR_MP4_PATH);
+        if (dualMp4.exists()) dualMp4.delete();
         deleteRecursive(new File(SUB_FRAME_DIR));
     }
     public ParcelFileDescriptor capture(int role) {

@@ -44,5 +44,10 @@ interface ICapture {
 
     // 某路录制的起始 elapsedRealtime（毫秒），用于计算主/副屏时间轴偏移；未启动返回 0。
     long getRecordStartElapsedMs(int role) = 12;
+
+    // code-20261224-08：在 shell 身份进程（拥有 CAPTURE_VIDEO_OUTPUT）中验证方案 A 双屏镜像虚拟屏。
+    int startDualMirror(int width, int height, int fps, int bitrate, int mirrorDisplayId, String displayName) = 13;
+    int stopDualMirror() = 14;
+    ParcelFileDescriptor openDualMirrorFile() = 15;
 }
 

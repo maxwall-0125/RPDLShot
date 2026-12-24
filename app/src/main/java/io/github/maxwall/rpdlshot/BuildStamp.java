@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261224-07";
+    static final String CODE = "20261224-09";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "修复下屏开头黑屏：合成副屏流时从裁剪点之前的关键帧开始解码，不再跳过关键帧；撤掉临时预卷与调试输出";
+    static final String NOTE = "切换方案A：Shizuku shell 身份创建 1920×2040 双屏镜像虚拟屏单路硬录，停止后单路解码裁出上下屏并套壳合成（code07 双路方案留作回退基线）";
 
     private BuildStamp() {
     }

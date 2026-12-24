@@ -22,8 +22,8 @@ android {
         applicationId = "io.github.maxwall.rpdlshot"
         minSdk = 30
         targetSdk = 34
-        versionCode = 49
-        versionName = "1.7.1α"
+        versionCode = 50
+        versionName = "1.7.1β"
     }
 
     buildFeatures {

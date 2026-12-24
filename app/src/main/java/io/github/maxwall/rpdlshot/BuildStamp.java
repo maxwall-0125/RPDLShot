@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261224-09";
+    static final String CODE = "20261224-10";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "切换方案A：Shizuku shell 身份创建 1920×2040 双屏镜像虚拟屏单路硬录，停止后单路解码裁出上下屏并套壳合成（code07 双路方案留作回退基线）";
+    static final String NOTE = "Release v1.7.1β（versionCode 50）：录屏切换方案A单路双屏镜像硬录；修复下屏开头黑屏；录屏合成后新增分享气泡；说明 RP Duo Lite 性能限制，暂不启用 60fps / 2768×3408 成片";
 
     private BuildStamp() {
     }

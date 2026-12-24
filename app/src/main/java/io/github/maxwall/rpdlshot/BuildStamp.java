@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261224-02";
+    static final String CODE = "20261224-03";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "Release v1.7.1α（versionCode 41）：带壳上下屏录屏、录屏胶囊不入画与双悬浮窗互斥正式上线；其余沿用code-20261224-01";
+    static final String NOTE = "录屏合成结束后弹出与截图完成同位置同尺寸的分享气泡（视频缩略图 + 分享 video/mp4）；其余沿用 code-20261224-02";
 
     private BuildStamp() {
     }

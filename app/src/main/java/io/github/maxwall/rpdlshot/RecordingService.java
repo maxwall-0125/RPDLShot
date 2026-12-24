@@ -27,6 +27,8 @@ import java.util.Locale;
 /**
  * 带壳上下屏录屏前台服务（code-20261223-29：双屏硬录 + 停止后合成）。
  *
+ * code-20261224-03：合成成功后弹出与截图完成相同位置/尺寸的分享气泡（缩略图 + 分享视频）。
+ *
  * 负责：常驻通知（录制中含“停止录屏”动作与计时，停止后显示合成进度）、创建 MediaStore 目标 MP4、启动 ShellRecorder、
  * 收尾保存并通知结果。录屏期间悬浮球隐藏、普通截图入口被 CaptureController 拦截，避免争用抓屏服务。
  */
@@ -243,6 +245,14 @@ public class RecordingService extends Service {
         try {
             FloatingBallService.setBallHidden(false);
         } catch (Throwable ignored) {
+        }
+        // code-20261224-03：录屏合成成功后弹出与截图一致的角落分享气泡（此时仍是前台服务）
+        if (ok && uri != null) {
+            try {
+                ShareBubble.show(this, uri);
+            } catch (Throwable t) {
+                Log.w(TAG, "show recording share bubble failed", t);
+            }
         }
         try {
             stopForeground(STOP_FOREGROUND_REMOVE);

@@ -95,6 +95,7 @@
     <string name="capture_success">截图成功</string>
     <string name="share">分享</string>
     <string name="share_title">分享截图</string>
+    <string name="share_video_title">分享录屏</string>
     <string name="share_failed">没有可用于分享的应用</string>
     <string name="partial_main">主屏截图失败</string>
     <string name="partial_sub">副屏截图失败</string>

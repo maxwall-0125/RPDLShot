@@ -110,7 +110,7 @@ final class ShellRecorder {
                 return;
             }
             svc = CaptureController.acquireService(ctx);
-            // code-20261223-32/36：先起副屏多路截帧（有预卷），再起主屏 screenrecord；两路不能同时跑 screenrecord
+            // code-20261223-32/36：先起副屏镜像，再起主屏 screenrecord；两路不能同时跑 screenrecord
             int rSub = svc.startSubFrames(SUB_CAPTURE_WORKERS, RECORD_TIME_LIMIT_SEC);
             int rMain = svc.startScreenRecord(CaptureService.ROLE_MAIN,
                     BITRATE_MAIN, RECORD_TIME_LIMIT_SEC);

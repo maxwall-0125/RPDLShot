@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261224-03";
+    static final String CODE = "20261224-07";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "录屏合成结束后弹出与截图完成同位置同尺寸的分享气泡（视频缩略图 + 分享 video/mp4）；其余沿用 code-20261224-02";
+    static final String NOTE = "修复下屏开头黑屏：合成副屏流时从裁剪点之前的关键帧开始解码，不再跳过关键帧；撤掉临时预卷与调试输出";
 
     private BuildStamp() {
     }

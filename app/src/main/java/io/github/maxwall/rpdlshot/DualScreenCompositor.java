@@ -71,6 +71,10 @@ final class DualScreenCompositor {
         /** 该路帧间隔：主屏 30fps≈33.3ms，副屏（code-32 截帧编码）10fps=100ms。 */
         long frameIntervalUs = 33_333L;
         long trimUs = 0L;
+        /** code-20261224-07：解码从裁剪点之前的关键帧开始，basePts 为关键帧 PTS，ptsShift 对齐到裁剪时间轴。 */
+        boolean feedInit;
+        long basePtsUs;
+        long ptsShiftUs;
         final float[] texMatrix = new float[16];
         final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         int texId;
@@ -525,6 +529,7 @@ final class DualScreenCompositor {
             boolean eos = (s.info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
             boolean render = s.info.size > 0;
             long ptsUs = s.info.presentationTimeUs;
+            long timelinePtsUs = ptsUs + s.ptsShiftUs;
             if (render) {
                 synchronized (s.frameLock) {
                     s.frameAvailable = false;
@@ -554,9 +559,9 @@ final class DualScreenCompositor {
                     Log.w(TAG, "updateTexImage failed, pts=" + ptsUs, t);
                     return NO_FRAME;
                 }
-                s.lastPtsUs = ptsUs;
+                s.lastPtsUs = timelinePtsUs;
                 s.hasFrame = true;
-                return ptsUs;
+                return timelinePtsUs;
             }
             if (eos) return NO_FRAME;
         }
@@ -570,6 +575,20 @@ final class DualScreenCompositor {
             if (idx < 0) return;
             ByteBuffer buf = s.decoder.getInputBuffer(idx);
             if (buf == null) return;
+            if (!s.feedInit) {
+                s.feedInit = true;
+                if (s.trimUs > 0) {
+                    // code-20261224-07：不能直接丢掉裁剪点之前的帧，否则关键帧被跳过，解码器要等到下一个
+                    // 关键帧（约 1s）才出帧，成片开头下屏就是黑的。改为定位到裁剪点之前最近的关键帧，
+                    // 把该关键帧及后续帧都送入解码器，再用负的 ptsShift 把展示时间对齐到 trimUs。
+                    s.extractor.seekTo(s.trimUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                    long keyPtsUs = s.extractor.getSampleTime();
+                    if (keyPtsUs >= 0) {
+                        s.basePtsUs = keyPtsUs;
+                        s.ptsShiftUs = keyPtsUs - s.trimUs;
+                    }
+                }
+            }
             while (true) {
                 int size = s.extractor.readSampleData(buf, 0);
                 if (size < 0) {
@@ -580,8 +599,10 @@ final class DualScreenCompositor {
                 }
                 long pts = s.extractor.getSampleTime();
                 s.extractor.advance();
-                if (pts < s.trimUs) continue;
-                s.decoder.queueInputBuffer(idx, 0, size, pts - s.trimUs, 0);
+                // 送入解码器的 PTS 以关键帧为 0 起算（非负），展示时间轴由 decodeNext 加 ptsShiftUs 还原
+                // 为 pts - trimUs；裁剪点之前的预卷帧会得到负时间轴，由 advanceTo 在目标 0 前丢弃。
+                long relPts = Math.max(0L, pts - s.basePtsUs);
+                s.decoder.queueInputBuffer(idx, 0, size, relPts, 0);
                 return;
             }
         } catch (Throwable t) {

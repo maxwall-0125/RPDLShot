@@ -70,7 +70,7 @@ SurfaceFlinger display id 做了适配，并新增可拖动悬浮球、快捷设
 
 ## 使用步骤
 
-1. 安装 `RPDLShot-v1.7.1β-release.apk`（或 `./gradlew :app:assembleDebug` 后安装）。
+1. 安装 `RPDLShot-v1.7.1beta-release.apk`（或 `./gradlew :app:assembleDebug` 后安装）。
 2. 打开「RPDLShot」，标题栏状态显示「Shizuku 已运行，但本应用还未授权」时，点标题栏右侧「去授权」→「始终允许」；显示「Shizuku 未运行」时先点「启动 Shizuku」。
 3. 选择截图模式（默认上下双屏）。
 4. 任选一种方式截图：
@@ -162,7 +162,7 @@ sdk.dir=/path/to/Android/Sdk
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.7.1β-release.apk`，
+前往 [Releases](https://github.com/maxwall-0125/RPDLShot/releases/latest) 下载最新 `RPDLShot-v1.7.1beta-release.apk`，
 覆盖安装即可（同包名 `io.github.maxwall.rpdlshot`，自 v1.5.9 起使用固定发布签名，后续版本可直接覆盖升级；Shizuku 授权与设置均保留）。
 也可在 App 内「更新」区块点「检查更新」，由应用自动下载并安装新版本。
 

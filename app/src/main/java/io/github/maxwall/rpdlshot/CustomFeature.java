@@ -78,7 +78,8 @@ final class CustomFeature {
 
     static boolean defaultOn(String id) {
         // code-20261225-57：按需求「默认开启即复制」——「自动复制」未手动设置过时默认开启（截图与录屏共用）
-        return VIBRATE.equals(id) || COPY.equals(id);
+        // code-20261225-59：开关型功能收进自定义菜单后仍需保持自身开关状态；「截图震动」默认关闭，避免从未开启时随默认状态触发
+        return COPY.equals(id);
     }
 
     static int defaultSliderValue(String id) {

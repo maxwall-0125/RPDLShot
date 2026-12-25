@@ -389,14 +389,22 @@ public final class CaptureController {
                 .putInt(KEY_CUSTOM_VALUE_PREFIX + id, v).apply();
     }
 
-    /** 某自定义功能是否放在两个槽位之一；开关型还要看其开关是否打开，滑块型默认视为生效。 */
+    /**
+     * 某自定义功能是否生效。
+     * code-20261225-59：开关型功能的开关状态独立保存，不随槽位更换/收进自定义菜单而关闭——
+     * 被换回菜单后仍保持它被打开或关闭时的状态（再次选入槽位也沿用同一状态）。
+     * 滑块型（截图延时）没有独立开关，仅放入槽位时生效。
+     */
     public static boolean isCustomFeatureEnabled(Context ctx, String id) {
-        boolean placed = id != null && (id.equals(getCustomSlot(ctx, 0)) || id.equals(getCustomSlot(ctx, 1)));
-        if (!placed) return false;
-        if (CustomFeature.typeOf(id) == CustomFeature.TYPE_SWITCH) {
+        if (id == null) {
+            return false;
+        }
+        int type = CustomFeature.typeOf(id);
+        if (type == CustomFeature.TYPE_SWITCH) {
             return getCustomSwitch(ctx, id);
         }
-        return true;
+        boolean placed = id.equals(getCustomSlot(ctx, 0)) || id.equals(getCustomSlot(ctx, 1));
+        return placed && type == CustomFeature.TYPE_SLIDER;
     }
 
     /**

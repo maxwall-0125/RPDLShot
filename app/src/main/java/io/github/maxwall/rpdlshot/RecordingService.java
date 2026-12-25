@@ -246,13 +246,9 @@ public class RecordingService extends Service {
             FloatingBallService.setBallHidden(false);
         } catch (Throwable ignored) {
         }
-        // code-20261224-03：录屏合成成功后弹出与截图一致的角落分享气泡（此时仍是前台服务）
-        if (ok && uri != null) {
-            try {
-                ShareBubble.show(this, uri);
-            } catch (Throwable t) {
-                Log.w(TAG, "show recording share bubble failed", t);
-            }
+        // code-20261225-57：录屏成片后的 ShareBubble 取消；复用「自动复制」开关，开启时把视频 URI 写入系统剪贴板供其它应用粘贴
+        if (ok && uri != null && CaptureController.isCustomFeatureEnabled(this, CustomFeature.COPY)) {
+            CaptureController.copyUriToClipboard(this, uri);
         }
         try {
             stopForeground(STOP_FOREGROUND_REMOVE);

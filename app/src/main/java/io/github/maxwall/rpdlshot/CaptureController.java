@@ -1,12 +1,16 @@
 package io.github.maxwall.rpdlshot;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.content.ComponentName;
 import android.content.ServiceConnection;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.media.SoundPool;
@@ -16,6 +20,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.provider.MediaStore;
 import android.util.Log;
 
@@ -58,6 +65,32 @@ public final class CaptureController {
     public static final String KEY_BALL_GUIDE_DONE = "ball_guide_done";
     public static final String KEY_BALL_X = "ball_x";
     public static final String KEY_BALL_Y = "ball_y";
+    /** code-20261225-20：悬浮球透明度（下限见 MIN_BALL_ALPHA，上限 100%）。 */
+    public static final String KEY_BALL_ALPHA = "ball_alpha";
+    /** code-20261225-27：左卡两个自定义功能槽位所选功能 id（默认 none=待定），以及各功能控件自身状态（仅界面展示）。 */
+    public static final String KEY_CUSTOM_SLOT_0 = "custom_slot_0";
+    public static final String KEY_CUSTOM_SLOT_1 = "custom_slot_1";
+    private static final String KEY_CUSTOM_VALUE_PREFIX = "custom_value_";
+    /** code-20261225-25：悬浮球颜色在色卡上的位置 0-1000（彩色段 → 柔和过渡段 → 灰阶段），及旧版色相键（仅用于迁移）。 */
+    public static final String KEY_BALL_COLOR_POS = "ball_color_pos";
+    public static final String KEY_BALL_HUE = "ball_hue";
+    public static final int DEFAULT_BALL_HUE = 172;
+    public static final int BALL_HUE_WHITE = 360;
+    public static final int BALL_GRAY_MIN = 360;
+    public static final int BALL_GRAY_MAX = 615;
+    public static final int BALL_POS_MAX = 1000;
+    /** 彩色色相段结束位置。 */
+    public static final int HUE_END_POS = 660;
+    /** 柔和过渡（彩色末尾渐淡到白）结束、灰阶开始的位置。 */
+    public static final int GRAY_START_POS = 760;
+    public static final int DEFAULT_BALL_POS = 288;
+    /** 色相分段节点：让彩虹色观感贴近原调色板，并保证色卡、滑块圆点、悬浮球三者同源。 */
+    private static final float[] HUE_STOPS = {
+            0f, 28f, 45f, 135f, 175f, 210f, 240f, 280f, 345f, 359f
+    };
+    /** code-20261225-26：透明度下限由 15% 放宽到 5%（仍尽量避免完全透明导致悬浮球“消失”）。 */
+    public static final int MIN_BALL_ALPHA = 5;
+    public static final int DEFAULT_BALL_ALPHA = 50;
     public static final String KEY_FRAME = "frame_enabled";
     public static final String KEY_FRAME_ONLY = "frame_only";
     /** 外壳配色 index：0=灰彩(16Bit)，1=黑色，2=紫色(GC)，3=紫透(透明紫水晶)，4=蓝透(透明冰蓝水晶)（与 FrameComposer 资产顺序一致；旧版冰蓝/透紫已下线）。 */
@@ -201,6 +234,202 @@ public final class CaptureController {
 
     public static void setRealLight(Context ctx, boolean enabled) {
         ctx.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY_REAL_LIGHT, enabled).apply();
+    }
+
+    /** code-20261225-25：读取悬浮球颜色位置（0-1000）；旧版 ball_hue 值自动迁移为色卡位置。 */
+    public static int getBallColorPos(Context ctx) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, 0);
+        if (sp.contains(KEY_BALL_COLOR_POS)) {
+            return clampBallPos(sp.getInt(KEY_BALL_COLOR_POS, DEFAULT_BALL_POS));
+        }
+        int legacy = sp.getInt(KEY_BALL_HUE, DEFAULT_BALL_HUE);
+        int pos = posFromLegacyHue(legacy);
+        sp.edit().putInt(KEY_BALL_COLOR_POS, pos).apply();
+        return pos;
+    }
+
+    public static void setBallColorPos(Context ctx, int pos) {
+        ctx.getSharedPreferences(PREFS, 0).edit()
+                .putInt(KEY_BALL_COLOR_POS, clampBallPos(pos)).apply();
+    }
+
+    private static int clampBallPos(int pos) {
+        return Math.max(0, Math.min(BALL_POS_MAX, pos));
+    }
+
+    /** 旧版：0-359 色相，360-615 白→黑灰阶；转换为新版 0-1000 色卡位置。 */
+    private static int posFromLegacyHue(int legacy) {
+        if (legacy >= BALL_GRAY_MIN && legacy <= BALL_GRAY_MAX) {
+            int g = Math.max(0, Math.min(255, 255 - (legacy - BALL_GRAY_MIN)));
+            return GRAY_START_POS + Math.round((1f - g / 255f) * (BALL_POS_MAX - GRAY_START_POS));
+        }
+        int h = ((legacy % 360) + 360) % 360;
+        int n = HUE_STOPS.length;
+        for (int i = 0; i < n - 1; i++) {
+            if (h <= HUE_STOPS[i + 1]) {
+                float seg = (h - HUE_STOPS[i]) / (HUE_STOPS[i + 1] - HUE_STOPS[i]);
+                float frac = (i + Math.max(0f, Math.min(1f, seg))) / (n - 1);
+                return Math.round(frac * HUE_END_POS);
+            }
+        }
+        return HUE_END_POS;
+    }
+
+    /** code-20261225-25：色卡位置对应的色相（仅彩色色相段使用）。 */
+    public static float ballHueAtPos(int pos) {
+        float frac = clampBallPos(pos) / (float) HUE_END_POS;
+        frac = Math.max(0f, Math.min(1f, frac));
+        float scaled = frac * (HUE_STOPS.length - 1);
+        int i = Math.min(HUE_STOPS.length - 2, (int) scaled);
+        float f = scaled - i;
+        return HUE_STOPS[i] + (HUE_STOPS[i + 1] - HUE_STOPS[i]) * f;
+    }
+
+    /** 悬浮球实际填充色：彩色段较深、过渡段由彩色末尾柔和渐淡到白、灰阶段线性白→黑。 */
+    public static int ballFillColorAtPos(int pos) {
+        int p = clampBallPos(pos);
+        if (p <= HUE_END_POS) {
+            return Color.HSVToColor(new float[]{ballHueAtPos(p), 0.62f, 0.58f});
+        }
+        if (p < GRAY_START_POS) {
+            float s = (p - HUE_END_POS) / (float) (GRAY_START_POS - HUE_END_POS);
+            s = s * s * (3f - 2f * s);
+            int end = Color.HSVToColor(new float[]{
+                    HUE_STOPS[HUE_STOPS.length - 1], 0.62f, 0.58f});
+            return blendColor(end, Color.WHITE, s);
+        }
+        float q = (p - GRAY_START_POS) / (float) (BALL_POS_MAX - GRAY_START_POS);
+        int g = Math.round(255f * (1f - Math.max(0f, Math.min(1f, q))));
+        return Color.rgb(g, g, g);
+    }
+
+    /** 色卡轨道与滑块圆点用色：与悬浮球填充色同色相但更亮，并在彩色→灰阶之间同样柔和渐淡。 */
+    public static int ballSwatchColorAtPos(int pos) {
+        int p = clampBallPos(pos);
+        if (p <= HUE_END_POS) {
+            return Color.HSVToColor(new float[]{ballHueAtPos(p), 0.78f, 0.94f});
+        }
+        if (p < GRAY_START_POS) {
+            float s = (p - HUE_END_POS) / (float) (GRAY_START_POS - HUE_END_POS);
+            s = s * s * (3f - 2f * s);
+            int end = Color.HSVToColor(new float[]{
+                    HUE_STOPS[HUE_STOPS.length - 1], 0.78f, 0.94f});
+            return blendColor(end, Color.WHITE, s);
+        }
+        float q = (p - GRAY_START_POS) / (float) (BALL_POS_MAX - GRAY_START_POS);
+        int g = Math.round(255f * (1f - Math.max(0f, Math.min(1f, q))));
+        return Color.rgb(g, g, g);
+    }
+
+    private static int blendColor(int from, int to, float f) {
+        f = Math.max(0f, Math.min(1f, f));
+        int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * f);
+        int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * f);
+        int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * f);
+        return Color.rgb(r, g, b);
+    }
+
+    /** code-20261225-20：悬浮球最终透明度百分比（MIN_BALL_ALPHA-100，默认 50）。 */
+    public static int getBallAlphaPercent(Context ctx) {
+        int a = ctx.getSharedPreferences(PREFS, 0).getInt(KEY_BALL_ALPHA, DEFAULT_BALL_ALPHA);
+        return Math.max(MIN_BALL_ALPHA, Math.min(100, a));
+    }
+
+    public static void setBallAlphaPercent(Context ctx, int percent) {
+        int a = Math.max(MIN_BALL_ALPHA, Math.min(100, percent));
+        ctx.getSharedPreferences(PREFS, 0).edit().putInt(KEY_BALL_ALPHA, a).apply();
+    }
+
+    // ---------------- code-20261225-27：自定义功能槽位（仅界面选择与展示，功能实现后续接入） ----------------
+
+    private static String customSlotKey(int slot) {
+        return slot == 0 ? KEY_CUSTOM_SLOT_0 : KEY_CUSTOM_SLOT_1;
+    }
+
+    public static String getCustomSlot(Context ctx, int slot) {
+        String id = ctx.getSharedPreferences(PREFS, 0)
+                .getString(customSlotKey(slot), CustomFeature.NONE);
+        return CustomFeature.isValid(id) ? id : CustomFeature.NONE;
+    }
+
+    public static void setCustomSlot(Context ctx, int slot, String id) {
+        if (!CustomFeature.isValid(id)) {
+            id = CustomFeature.NONE;
+        }
+        ctx.getSharedPreferences(PREFS, 0).edit().putString(customSlotKey(slot), id).apply();
+    }
+
+    public static boolean getCustomSwitch(Context ctx, String id) {
+        // code-20261225-30：「真实光源」复用既有 real_light 设置，与悬浮球长按菜单同一状态
+        if (CustomFeature.REAL_LIGHT.equals(id)) {
+            return isRealLight(ctx);
+        }
+        return ctx.getSharedPreferences(PREFS, 0)
+                .getBoolean(KEY_CUSTOM_VALUE_PREFIX + id, CustomFeature.defaultOn(id));
+    }
+
+    public static void setCustomSwitch(Context ctx, String id, boolean on) {
+        if (CustomFeature.REAL_LIGHT.equals(id)) {
+            setRealLight(ctx, on);
+            return;
+        }
+        ctx.getSharedPreferences(PREFS, 0).edit()
+                .putBoolean(KEY_CUSTOM_VALUE_PREFIX + id, on).apply();
+    }
+
+    public static int getCustomSlider(Context ctx, String id) {
+        int v = ctx.getSharedPreferences(PREFS, 0)
+                .getInt(KEY_CUSTOM_VALUE_PREFIX + id, CustomFeature.defaultSliderValue(id));
+        return Math.max(0, Math.min(CustomFeature.SLIDER_MAX, v));
+    }
+
+    public static void setCustomSlider(Context ctx, String id, int value) {
+        int v = Math.max(0, Math.min(CustomFeature.SLIDER_MAX, value));
+        ctx.getSharedPreferences(PREFS, 0).edit()
+                .putInt(KEY_CUSTOM_VALUE_PREFIX + id, v).apply();
+    }
+
+    /** 某自定义功能是否放在两个槽位之一；开关型还要看其开关是否打开，滑块型默认视为生效。 */
+    public static boolean isCustomFeatureEnabled(Context ctx, String id) {
+        boolean placed = id != null && (id.equals(getCustomSlot(ctx, 0)) || id.equals(getCustomSlot(ctx, 1)));
+        if (!placed) return false;
+        if (CustomFeature.typeOf(id) == CustomFeature.TYPE_SWITCH) {
+            return getCustomSwitch(ctx, id);
+        }
+        return true;
+    }
+
+    /**
+     * code-20261225-30：当前生效的截图延时秒数（0 表示不延时）。
+     * 仅当两个自定义槽位之一选择了「截图延时」时读取其滑块值（0-5 秒）。
+     */
+    public static int getCaptureDelaySeconds(Context ctx) {
+        if (ctx == null || !isCustomFeatureEnabled(ctx, CustomFeature.DELAY)) {
+            return 0;
+        }
+        return getCustomSlider(ctx, CustomFeature.DELAY);
+    }
+
+    /** code-20261225-29：若槽位里启用了「截图震动」，在截图触发时震动一次（45ms 短震）。 */
+    public static void vibrateIfCustomEnabled(Context ctx) {
+        if (ctx == null || !isCustomFeatureEnabled(ctx, CustomFeature.VIBRATE)) return;
+        try {
+            Vibrator vibrator;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                vibrator = vm != null ? vm.getDefaultVibrator() : null;
+            } else {
+                vibrator = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vibrator == null || !vibrator.hasVibrator()) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(VibrationEffect.createOneShot(45, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                vibrator.vibrate(45);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "capture vibrate failed", t);
+        }
     }
 
     /**
@@ -432,12 +661,36 @@ public final class CaptureController {
             final String msg = resultMsg != null ? resultMsg : ctx.getString(R.string.error);
             final Uri resultUri = shareUri;
             MAIN.post(() -> {
+                // code-20261225-55：自定义功能「自动复制」——截图成功后把主图（带壳图优先，其次主屏/副屏）写入系统剪贴板
+                // code-20261225-57：截图后的 ShareBubble 已彻底取消；无论自动复制开关是否开启都不再弹分享气泡
+                if (ok && resultUri != null && isCustomFeatureEnabled(ctx, CustomFeature.COPY)) {
+                    copyUriToClipboard(ctx, resultUri);
+                }
                 if (cb != null) {
                     if (ok) cb.onDone(count, msg, resultUri);
                     else cb.onError(msg);
                 }
             });
         });
+    }
+
+    /**
+     * code-20261225-55：把截图/录屏成片的 MediaStore Uri 写入系统剪贴板，供其它应用直接粘贴。
+     * code-20261225-57：截图与录屏共用；返回是否写入成功（当前调用方仅用于日志，不再据它弹 ShareBubble）。
+     */
+    public static boolean copyUriToClipboard(Context ctx, Uri uri) {
+        try {
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || uri == null) {
+                return false;
+            }
+            ClipData clip = ClipData.newUri(ctx.getContentResolver(), "RPDLShot", uri);
+            cm.setPrimaryClip(clip);
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG, "auto copy to clipboard failed", t);
+            return false;
+        }
     }
 
     /** 取异常链最底层的简短信息，便于在提示里说明是哪一屏、什么原因失败。 */
@@ -654,6 +907,8 @@ public final class CaptureController {
     /** 按下截图触发瞬间即响快门声；受“音效”开关控制。SoundPool 播放接近零延迟。 */
     public static void playShutter(Context ctx) {
         if (ctx == null) return;
+        // code-20261225-29：自定义功能「截图震动」——按下截图触发瞬间同步给一次短震动（独立于音效开关）
+        vibrateIfCustomEnabled(ctx);
         if (!ctx.getSharedPreferences(PREFS, 0).getBoolean(KEY_SOUND, true)) return;
         try {
             ensureSoundPool(ctx);

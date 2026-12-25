@@ -396,73 +396,40 @@ public class RecordBallService extends Service {
         }
     }
 
-    // ---------------- 长按菜单（code-20261224-11） ----------------
+    // ---------------- 长按菜单（code-20261224-11，code-20261225-31 改版） ----------------
 
-    /** 长按胶囊弹出菜单：样式与截图悬浮球长按菜单一致，提供「高分辨率」成片开关。 */
+    /** 长按胶囊弹出菜单：与主界面「自定义功能」弹窗同款的浅色圆角卡片，提供「高分辨率」成片开关。 */
     private void showMenu() {
         if (menu != null) {
             removeMenu();
             return;
         }
         boolean enabled = CaptureController.isRecordHighRes(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xF2132234);
-        bg.setCornerRadius(dp(14));
-        bg.setStroke(dp(1), 0x556BE4CA);
-        box.setBackground(bg);
-        int pad = dp(6);
-        box.setPadding(pad, pad, pad, pad);
+        LinearLayout box = OverlayMenuUi.newCard(this);
+        box.addView(OverlayMenuUi.newHeader(this, getString(R.string.record_menu_title), this::removeMenu),
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(16), dp(10), dp(14), dp(10));
-        row.setBackgroundColor(0x00000000);
-        row.setOnClickListener(v -> {
-            boolean now = !CaptureController.isRecordHighRes(this);
-            CaptureController.setRecordHighRes(this, now);
-            removeMenu();
-            Toast.makeText(this, now ? R.string.record_high_res_on
-                    : R.string.record_high_res_off, Toast.LENGTH_SHORT).show();
-        });
+        View tile = OverlayMenuUi.newTile(this, R.drawable.ic_opt_hd,
+                getString(R.string.record_menu_high_res),
+                getString(R.string.record_menu_high_res_desc),
+                enabled, () -> {
+                    boolean now = !CaptureController.isRecordHighRes(this);
+                    CaptureController.setRecordHighRes(this, now);
+                    removeMenu();
+                    Toast.makeText(this, now ? R.string.record_high_res_on
+                            : R.string.record_high_res_off, Toast.LENGTH_SHORT).show();
+                });
+        LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(56));
+        tileLp.topMargin = dp(8);
+        box.addView(tile, tileLp);
 
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView title = new TextView(this);
-        title.setText(R.string.record_menu_high_res);
-        title.setTextColor(0xFFE8EEF5);
-        title.setTextSize(15);
-        texts.addView(title, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        TextView desc = new TextView(this);
-        desc.setText(R.string.record_menu_high_res_desc);
-        desc.setTextColor(0xA8C3D2E0);
-        desc.setTextSize(12);
-        desc.setPadding(0, dp(2), 0, 0);
-        texts.addView(desc, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        row.addView(texts, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView check = new TextView(this);
-        check.setText(enabled ? "✓" : "");
-        check.setTextColor(0xFF6BE4CA);
-        check.setTextSize(16);
-        check.setPadding(dp(8), 0, 0, 0);
-        row.addView(check, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        box.addView(row, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-
+        int menuW = dp(300);
+        int menuH = dp(126);
         menuParams = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
+                menuW,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -470,8 +437,6 @@ public class RecordBallService extends Service {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
         menuParams.gravity = Gravity.TOP | Gravity.START;
-        int menuW = dp(168);
-        int menuH = dp(82);
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
         menuParams.x = Math.max(dp(8), Math.min(ballParams.x, screenW - menuW - dp(8)));
@@ -481,7 +446,7 @@ public class RecordBallService extends Service {
         menuParams.y = Math.max(dp(8), menuParams.y);
 
         menuScrim = new View(this);
-        menuScrim.setBackgroundColor(Color.TRANSPARENT);
+        menuScrim.setBackgroundColor(0x59000000);
         WindowManager.LayoutParams scrimParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -513,7 +478,6 @@ public class RecordBallService extends Service {
             Toast.makeText(this, R.string.overlay_need, Toast.LENGTH_LONG).show();
         }
     }
-
     private void removeMenu() {
         if (menu != null) {
             try {

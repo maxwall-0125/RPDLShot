@@ -14,7 +14,7 @@
     <string name="start_shizuku_tip">请在 Shizuku 中启动服务，再回到本应用授权</string>
     <string name="shizuku_not_installed">未检测到 Shizuku，请先安装并启动 Shizuku</string>
 
-    <string name="mode_label">截图模式</string>
+    <string name="mode_label">Mode</string>
     <string-array name="modes">
         <item>上下双屏</item>
         <item>仅主屏（上屏）</item>
@@ -30,7 +30,7 @@
     <string name="frame_only_switch_sub">不保留上下屏原图</string>
     <string name="frame_only_hint">仅双屏 + 带壳时生效；失败自动回退存原图。</string>
 
-    <string name="color_label">外壳颜色</string>
+    <string name="color_label">Color</string>
     <string name="color_soon">待上线</string>
     <string name="color_hint">仅双屏 + 带壳时可选；只影响 _frame.png。</string>
     <string name="color_hint_need">需开启上下双屏 + 带壳合成</string>
@@ -47,7 +47,7 @@
     </string-array>
 
     <string name="ball_switch">悬浮球（游戏内一键截图）</string>
-    <string name="ball_switch_main">悬浮截图</string>
+    <string name="ball_switch_main">悬浮气泡</string>
     <string name="ball_switch_sub">一键截图，长按切换模式</string>
     <string name="overlay_hint">需允许悬浮窗；可拖动，单击截图、长按选模式。</string>
     <string name="overlay_manual">请在系统设置中手动开启悬浮窗权限</string>
@@ -62,11 +62,33 @@
     <string name="ball_channel_desc">保持悬浮球在游戏上层可用</string>
     <string name="ball_notif_title">RPDLShot 悬浮球运行中</string>
     <string name="ball_notif_text">单击截图 · 长按选择模式</string>
+    <string name="ball_color_label">气泡颜色</string>
+    <string name="ball_alpha_label">气泡透明</string>
+    <string name="ball_hue_desc">悬浮球颜色</string>
+    <string name="ball_alpha_desc">悬浮球透明度</string>
+    <string name="ball_alpha_value">%1$d%%</string>
 
     <string name="sound_switch">截图成功提示音</string>
     <string name="sound_switch_main">截图音效</string>
     <string name="sound_switch_sub">截图时播放快门音</string>
     <string name="capture_now">立即截图</string>
+
+    <!-- code-20261225-27：左卡自定义功能槽位（当前仅选择界面与控件展示） -->
+    <string name="custom_slot_none">自定义</string>
+    <string name="custom_pick_title">自定义功能</string>
+    <string name="custom_pick_none">自定义（不显示）</string>
+    <string name="custom_pick_item">%1$s · %2$s</string>
+    <string name="custom_delay">截图延时</string>
+    <string name="custom_real_light">真实光源</string>
+    <string name="custom_boot">开机自启</string>
+    <string name="custom_vibrate">截图震动</string>
+    <string name="custom_copy">自动复制</string>
+    <string name="custom_timestamp">时间命名</string>
+    <string name="custom_jpeg">JPG 压缩</string>
+    <string name="custom_type_switch">开关</string>
+    <string name="custom_type_slider">滑块</string>
+    <string name="custom_value_seconds">%1$d秒</string>
+    <string name="capture_delay_start">%1$d 秒后截图</string>
 
     <string name="record_now">带壳录屏</string>
     <string name="record_stop">停止录屏</string>
@@ -111,6 +133,7 @@
     <string name="busy">正在截图，请稍候</string>
     <string name="need_authorize">请先打开「RPDLShot」完成 Shizuku 授权</string>
 
+    <string name="menu_title">截图操作</string>
     <string name="menu_both">截双屏</string>
     <string name="menu_main">仅截主屏</string>
     <string name="menu_sub">仅截副屏</string>
@@ -123,6 +146,7 @@
     <string name="real_light_off">真实光源：已关闭</string>
 
     <!-- code-20261224-11：录屏胶囊长按菜单 -->
+    <string name="record_menu_title">录制设置</string>
     <string name="record_menu_high_res">高分辨率</string>
     <string name="record_menu_high_res_desc">合成时长会增加</string>
     <string name="record_high_res_on">高分辨率：已开启</string>
@@ -138,7 +162,7 @@
 <string name="update_auto_off">自动检查更新：已关闭</string>
 <string name="update_version_a11y">版本 %1$s，点击检查更新，长按切换自动检查更新</string>
     <string name="update_check_button">检查更新</string>
-    <string name="update_version_label">版本 %1$s</string>
+    <string name="update_version_label">Version %1$s</string>
     <string name="update_latest">已是最新版本。</string>
     <string name="update_new_title">发现新版本：%1$s</string>
     <string name="update_now">立即更新</string>
@@ -158,4 +182,9 @@
     <string name="record_ball_channel_desc">保持录屏悬浮球可随时点击开始/停止带壳录屏</string>
     <string name="record_ball_notif_title">RPDLShot 录屏悬浮球</string>
     <string name="record_ball_notif_text">点击悬浮球开始/停止上下双屏带壳录屏</string>
+    <string name="dino_hint_jump">手柄 A 跳跃</string>
+    <string name="dino_game_over">GAME OVER</string>
+    <string name="dino_hint_restart">A 重新开始</string>
+    <string name="mario_hint_move">←→ 移动 · A 跳跃 · 滑动切换</string>
+    <string name="mario_clear">COURSE CLEAR!</string>
 </resources>

@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- 悬浮球 / 悬浮菜单 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- code-20261225-29：自定义功能「截图震动」 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 应用内更新：检查 GitHub Release 与下载 APK -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 应用内更新：拉起系统安装器安装更新包（兜底路径必需） -->

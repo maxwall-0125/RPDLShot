@@ -48,39 +48,48 @@ public class ShotTileService extends TileService {
             return;
         }
 
-        CaptureController.playShutter(this);
         working = true;
         setTileState(Tile.STATE_ACTIVE);
         // 悬浮球是全局 overlay，截图前隐藏，避免被截入主屏
         FloatingBallService.setBallHidden(true);
 
+        // code-20261225-30：若自定义槽位启用了「截图延时」，等待 N 秒后再响快门并截图
+        int delaySec = CaptureController.getCaptureDelaySeconds(this);
+        if (delaySec > 0) {
+            Toast.makeText(this, getString(R.string.capture_delay_start, delaySec),
+                    Toast.LENGTH_SHORT).show();
+        }
+        long waitMs = delaySec * 1000L + 150L;
         // capture 内部会先经 shell 收起 QS 面板再留收起间隔；外层只留一小段缓冲让磁贴状态落定。
-        handler.postDelayed(() -> CaptureController.capture(getApplicationContext(),
-                CaptureController.getMode(this), true,
-                new CaptureController.Callback() {
-                    @Override
-                    public void onDone(int savedCount, String message, android.net.Uri shareUri) {
-                        working = false;
-                        FloatingBallService.setBallHidden(false);
-                        setTileState(Tile.STATE_INACTIVE);
-                        if (!getString(R.string.capture_success).equals(message)) {
-                            Toast.makeText(ShotTileService.this, message, Toast.LENGTH_SHORT).show();
+        handler.postDelayed(() -> {
+            CaptureController.playShutter(getApplicationContext());
+            CaptureController.capture(getApplicationContext(),
+                    CaptureController.getMode(this), true,
+                    new CaptureController.Callback() {
+                        @Override
+                        public void onDone(int savedCount, String message, android.net.Uri shareUri) {
+                            working = false;
+                            FloatingBallService.setBallHidden(false);
+                            setTileState(Tile.STATE_INACTIVE);
+                            if (!getString(R.string.capture_success).equals(message)) {
+                                Toast.makeText(ShotTileService.this, message, Toast.LENGTH_SHORT).show();
+                            }
+                            CaptureController.notifyResult(ShotTileService.this,
+                                    getString(R.string.app_name), message);
+                            // code-20261225-57：截图后的 ShareBubble 彻底取消，不再弹分享气泡
                         }
-                        CaptureController.notifyResult(ShotTileService.this,
-                                getString(R.string.app_name), message);
-                        ShareBubble.show(ShotTileService.this, shareUri);
-                    }
 
-                    @Override
-                    public void onError(String message) {
-                        working = false;
-                        FloatingBallService.setBallHidden(false);
-                        setTileState(Tile.STATE_UNAVAILABLE);
-                        Toast.makeText(ShotTileService.this, message, Toast.LENGTH_LONG).show();
-                        CaptureController.notifyResult(ShotTileService.this,
-                                getString(R.string.app_name), message);
-                    }
-                }), 150);
+                        @Override
+                        public void onError(String message) {
+                            working = false;
+                            FloatingBallService.setBallHidden(false);
+                            setTileState(Tile.STATE_UNAVAILABLE);
+                            Toast.makeText(ShotTileService.this, message, Toast.LENGTH_LONG).show();
+                            CaptureController.notifyResult(ShotTileService.this,
+                                    getString(R.string.app_name), message);
+                        }
+                    });
+        }, waitMs);
     }
 
     private void setTileState(int state) {

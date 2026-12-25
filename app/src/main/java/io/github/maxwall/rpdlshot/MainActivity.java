@@ -2,6 +2,7 @@ package io.github.maxwall.rpdlshot;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -18,6 +19,7 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.shapes.OvalShape;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -31,15 +33,21 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.TextUtils;
 import android.text.style.AbsoluteSizeSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.SuperscriptSpan;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.FrameLayout;
@@ -77,6 +85,7 @@ public class MainActivity extends Activity {
     private static final int TEXT_BODY      = 0xFF333D4D; // 正文
     private static final int TEXT_SUB       = 0xFF5C6675; // 副文字
     private static final int TEXT_HINT      = 0xFF8A93A3; // 弱标签 / 提示
+    private static final int CARD_LABEL_TEXT = TEXT_SUB; // code-20261225-53：卡片标题改用选项同款灰色（#5C6675）
     private static final int ACCENT         = 0xFF1F9E8C; // 强调青绿
     private static final int ACCENT_DARK    = 0xFF1F8F82;
     private static final int ACCENT_LIGHT   = 0xFF2BB3A3;
@@ -103,6 +112,10 @@ public class MainActivity extends Activity {
     private Switch soundSwitch;
     private Switch frameSwitch;
     private Switch frameOnlySwitch;
+    /** code-20261225-27：左卡底部两个自定义功能槽位容器。 */
+    private LinearLayout customSlotsBox;
+    /** code-20261225-36：两个自定义槽位均为“自定义”时显示的 Dino Runner。 */
+    private RetroGamePager gamePager;
     private RadioGroup modeRow;
     private RadioGroup colorGroup;
     private TextView colorSoonView;
@@ -231,6 +244,8 @@ public class MainActivity extends Activity {
         syncFrameSwitch();
         syncModeGroup();
         syncFrameOnlySwitch();
+        // 回到前台时刷新自定义槽位，确保悬浮球长按菜单改过的「真实光源」等状态与主界面一致
+        renderCustomSlots();
         // 悬浮球菜单等外部途径改过模式时，实时同步本界面单选框
         FloatingBallService.modeChangedListener = this::syncModeGroup;
         FloatingBallService.ballStateListener = this::syncBallFooter;
@@ -247,6 +262,9 @@ public class MainActivity extends Activity {
         resumed = false;
         uiVisible = false;
         RecordBallService.moveBackAction = null;
+        if (gamePager != null) {
+            gamePager.clearInput();
+        }
         // 界面不可见时不接收模式变化回调，避免持有 Activity
         FloatingBallService.modeChangedListener = null;
         FloatingBallService.ballStateListener = null;
@@ -366,7 +384,8 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText(R.string.app_name);
-        title.setTextSize(19);
+        // code-20261225-55：左上角 RPDLShot 标题字号定为 20sp
+        title.setTextSize(20);
         title.setTextColor(TEXT_TITLE);
         title.setTypeface(loadPixelTypeface(), Typeface.BOLD);
         title.setTag("skip_body_font");
@@ -491,6 +510,12 @@ public class MainActivity extends Activity {
             tintSwitch(frameOnlySwitch, on);
         });
         leftCard.addView(iconOptionRow(R.drawable.ic_opt_only_image, frameOnlySwitch));
+
+        // code-20261225-27：左卡补两个自定义功能槽位，与右卡下方四行对齐；点左侧名称打开功能列表，右侧按所选功能显示开关或滑块
+        customSlotsBox = new LinearLayout(this);
+        customSlotsBox.setOrientation(LinearLayout.VERTICAL);
+        leftCard.addView(customSlotsBox);
+        renderCustomSlots();
         leftCol.addView(leftCard, colCardLp());
 
         // ---------- 右主卡：外壳颜色 + 悬浮与提示 ----------
@@ -587,6 +612,39 @@ public class MainActivity extends Activity {
             tintSwitch(soundSwitch, on);
         });
         rightCard.addView(iconOptionRow(R.drawable.ic_opt_sound, soundSwitch));
+
+        // code-20261225-20：右卡底部新增悬浮球外观滑块（颜色 / 透明度），拖动实时刷新悬浮球并自动保存
+        rightCard.addView(divider());
+        HueSeekBar ballColorBar = new HueSeekBar(this);
+        ballColorBar.setValue(CaptureController.getBallColorPos(this));
+        ballColorBar.setContentDescription(getString(R.string.ball_hue_desc));
+        ballColorBar.setOnColorChangedListener((pos, fromUser) -> {
+            if (fromUser) {
+                CaptureController.setBallColorPos(this, pos);
+                FloatingBallService.refreshAppearance();
+            }
+        });
+        TextView hueSpacer = new TextView(this);
+        // code-20261225-42：颜色滑条同样不预留右侧文字位，延伸到卡片右边缘与透明度滑条对齐
+        hueSpacer.setVisibility(View.GONE);
+        rightCard.addView(appearanceSliderRow(R.drawable.ic_opt_color,
+                R.string.ball_color_label, ballColorBar, hueSpacer));
+
+        OpacitySeekBar ballAlphaBar = new OpacitySeekBar(this);
+        ballAlphaBar.setPercent(CaptureController.getBallAlphaPercent(this));
+        ballAlphaBar.setContentDescription(getString(R.string.ball_alpha_desc));
+        ballAlphaBar.setOnOpacityChangedListener((pct, fromUser) -> {
+            if (!fromUser) {
+                return;
+            }
+            CaptureController.setBallAlphaPercent(MainActivity.this, pct);
+            FloatingBallService.refreshAppearance();
+        });
+        // code-20261225-41：不再显示透明度末尾的百分比文字，滑块占满整行右侧
+        TextView alphaSpacer = new TextView(this);
+        alphaSpacer.setVisibility(View.GONE);
+        rightCard.addView(appearanceSliderRow(R.drawable.ic_opt_opacity,
+                R.string.ball_alpha_label, ballAlphaBar, alphaSpacer));
         rightCol.addView(rightCard, colCardLp());
 
         // ---------- 透明页脚：两个说明图标并排 + 版本（说明文字默认隐藏，点图标短暂出现） ----------
@@ -692,7 +750,7 @@ public class MainActivity extends Activity {
         updRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView versionView = new TextView(this);
         versionView.setTextSize(14);
-        versionView.setTextColor(TEXT_SUB);
+        versionView.setTextColor(TEXT_HINT); // code-20261225-35：与「截图模式」小标题同色
         versionView.setSingleLine(true);
         String versionLabel = getString(R.string.update_version_label,
                 BuildConfig.VERSION_NAME);
@@ -700,7 +758,7 @@ public class MainActivity extends Activity {
         int versionStart = versionLabel.indexOf(versionText);
         if (versionStart >= 0) {
             SpannableStringBuilder versionSpan = new SpannableStringBuilder(versionLabel);
-            versionSpan.setSpan(new ForegroundColorSpan(TEXT_SUB), 0, versionStart,
+            versionSpan.setSpan(new ForegroundColorSpan(TEXT_HINT), 0, versionStart,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             versionSpan.setSpan(new ForegroundColorSpan(ACCENT), versionStart, versionLabel.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -770,6 +828,20 @@ public class MainActivity extends Activity {
     /** 正文字体（系统 sans-serif / Noto 可变字重 SemiBold 600），按需懒加载缓存。 */
     private static Typeface bodyTypeface;
 
+    /** code-20261225-50：卡片标题字体 Roboto Black（系统 sans-serif-black，字重 900）。 */
+    private static Typeface headingTypeface;
+
+    private static Typeface getHeadingTypeface() {
+        if (headingTypeface == null) {
+            try {
+                headingTypeface = Typeface.create("sans-serif-black", Typeface.NORMAL);
+            } catch (Throwable t) {
+                headingTypeface = Typeface.DEFAULT_BOLD;
+            }
+        }
+        return headingTypeface;
+    }
+
     private static Typeface getBodyTypeface() {
         if (bodyTypeface == null) {
             try {
@@ -838,7 +910,8 @@ public class MainActivity extends Activity {
     private Switch newSwitch(int mainRes, int subRes) {
         Switch sw = new Switch(this);
         sw.setTextSize(15);
-        sw.setTextColor(TEXT_BODY);
+        // code-20261225-49：选项主文案改为灰色
+        sw.setTextColor(TEXT_SUB);
         CharSequence main = getString(mainRes);
         CharSequence sub = subRes != 0 ? getString(subRes) : null;
         // code-20261225-15：副文案默认隐藏，点左侧小图标时短暂显示；主/副文案挂在 tag 上供恢复
@@ -964,12 +1037,386 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    /** code-20261225-20：悬浮球外观滑块行（灰图标 + 文案 + 滑块 + 右侧数值），左缘与上方选项图标对齐。 */
+    private LinearLayout appearanceSliderRow(int iconRes, int labelRes, View control, TextView valueView) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(40)));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(TEXT_HINT);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(19), dp(19)));
+        TextView label = new TextView(this);
+        label.setText(labelRes);
+        label.setTextSize(15);
+        // code-20261225-49：滑块标签改为灰色
+        label.setTextColor(TEXT_SUB);
+        label.setSingleLine(true);
+        // code-20261225-47：标签统一为 4 字（悬浮气泡 / 气泡颜色 / 气泡透明），标签列收回到 64dp，滑条更长
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(dp(64),
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        labelLp.leftMargin = dp(10);
+        row.addView(label, labelLp);
+        LinearLayout.LayoutParams ctrlLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        ctrlLp.leftMargin = dp(4);
+        row.addView(control, ctrlLp);
+        valueView.setTextSize(12);
+        valueView.setTextColor(TEXT_HINT);
+        valueView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        valueView.setSingleLine(true);
+        LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(dp(38),
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        valLp.leftMargin = dp(6);
+        row.addView(valueView, valLp);
+        return row;
+    }
+
+    // ---------------- code-20261225-27：左卡两个自定义功能槽位（当前仅选择界面与控件展示） ----------------
+
+    private void renderCustomSlots() {
+        if (customSlotsBox == null) {
+            return;
+        }
+        // code-20261225-38：两个自定义槽位都选择「自定义（不显示）」时，在这 84dp 区域显示双页小游戏（Dino Runner + FC 像素闯关，左右滑动切换）
+        String slot0 = CaptureController.getCustomSlot(this, 0);
+        String slot1 = CaptureController.getCustomSlot(this, 1);
+        boolean bothCustom = CustomFeature.NONE.equals(slot0) && CustomFeature.NONE.equals(slot1);
+        if (bothCustom) {
+            if (gamePager == null) {
+                gamePager = new RetroGamePager(this);
+                gamePager.setCustomAreaClickListener(() -> showCustomFeaturePicker(0));
+                customSlotsBox.removeAllViews();
+                customSlotsBox.addView(gamePager, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(84)));
+            }
+            return;
+        }
+        gamePager = null;
+        customSlotsBox.removeAllViews();
+        customSlotsBox.addView(buildCustomSlotRow(0));
+        customSlotsBox.addView(buildCustomSlotRow(1));
+    }
+
+    /** code-20261225-38：小游戏运行时拦截手柄/键盘输入，由 RetroGamePager 按当前页分发。 */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (gamePager != null && gamePager.handleKeyEvent(event)) {
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    /** 左摇杆/十字键轴向输入：Dino 页向上跳跃；Mario 页左右移动、向上跳跃。 */
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        if (gamePager != null && gamePager.handleGenericMotionEvent(event)) {
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
+    }
+
+    private LinearLayout buildCustomSlotRow(final int slot) {
+        String id = CaptureController.getCustomSlot(this, slot);
+        boolean isNone = CustomFeature.NONE.equals(id);
+        int type = CustomFeature.typeOf(id);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+
+        // 左侧图标 + 功能名：可点击，弹出功能列表
+        LinearLayout pickArea = new LinearLayout(this);
+        pickArea.setOrientation(LinearLayout.HORIZONTAL);
+        pickArea.setGravity(Gravity.CENTER_VERTICAL);
+        pickArea.setClickable(true);
+        pickArea.setOnClickListener(v -> showCustomFeaturePicker(slot));
+        LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT);
+        pickArea.setLayoutParams(pickLp);
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(CustomFeature.iconRes(id));
+        icon.setColorFilter(TEXT_HINT);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        pickArea.addView(icon, new LinearLayout.LayoutParams(dp(19), dp(19)));
+
+        TextView label = new TextView(this);
+        label.setText(CustomFeature.labelRes(id));
+        label.setTextSize(15);
+        // code-20261225-33：复用 applyBodyTypeface 的同一正文字体（sans-serif 可变字重 600），与上方原生选项完全一致
+        label.setTypeface(getBodyTypeface());
+        label.setTextColor(isNone ? TEXT_HINT : TEXT_SUB); // code-20261225-49：自定义槽位标签改为灰色
+        label.setSingleLine(true);
+        label.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                dp(64), LinearLayout.LayoutParams.WRAP_CONTENT);
+        labelLp.leftMargin = dp(10);
+        pickArea.addView(label, labelLp);
+        row.addView(pickArea);
+
+        if (type == CustomFeature.TYPE_SLIDER) {
+            final MiniSeekBar bar = new MiniSeekBar(this);
+            bar.setMax(CustomFeature.SLIDER_MAX);
+            int val = CaptureController.getCustomSlider(this, id);
+            bar.setValue(val);
+            bar.setContentDescription(getString(CustomFeature.labelRes(id)));
+            TextView valueView = new TextView(this);
+            valueView.setText(getString(R.string.custom_value_seconds, val));
+            valueView.setTextSize(12);
+            valueView.setTextColor(TEXT_HINT);
+            valueView.setTypeface(getBodyTypeface());
+            valueView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            valueView.setSingleLine(true);
+            bar.setOnValueChangedListener((v, fromUser) -> {
+                if (!fromUser) {
+                    return;
+                }
+                CaptureController.setCustomSlider(MainActivity.this, id, v);
+                valueView.setText(getString(R.string.custom_value_seconds, v));
+            });
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            barLp.leftMargin = dp(4);
+            row.addView(bar, barLp);
+            LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(
+                    dp(38), LinearLayout.LayoutParams.WRAP_CONTENT);
+            valLp.leftMargin = dp(6);
+            row.addView(valueView, valLp);
+        } else if (type == CustomFeature.TYPE_SWITCH) {
+            View spacer = new View(this);
+            row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+            final Switch sw = new Switch(this);
+            sw.setText("");
+            sw.setShowText(false);
+            sw.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            sw.setPadding(0, 0, 0, 0);
+            sw.setMinimumHeight(0);
+            sw.setMinHeight(0);
+            boolean on = CaptureController.getCustomSwitch(this, id);
+            sw.setChecked(on);
+            tintSwitch(sw, on);
+            sw.setOnCheckedChangeListener((b, isOn) -> {
+                CaptureController.setCustomSwitch(MainActivity.this, id, isOn);
+                tintSwitch(sw, isOn);
+            });
+            row.addView(sw, new LinearLayout.LayoutParams(dp(52), dp(42)));
+        } else {
+            // 未选择功能：右侧显示浅灰描边占位胶囊，点击同样打开功能列表
+            View spacer = new View(this);
+            row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+            View ghost = new View(this);
+            GradientDrawable ghostBg = new GradientDrawable();
+            ghostBg.setColor(0x00FFFFFF);
+            ghostBg.setCornerRadius(dp(12));
+            ghostBg.setStroke(dp(1), 0xFFC9D1DD);
+            ghost.setBackground(ghostBg);
+            ghost.setClickable(true);
+            ghost.setOnClickListener(v -> showCustomFeaturePicker(slot));
+            row.addView(ghost, new LinearLayout.LayoutParams(dp(46), dp(24)));
+        }
+        return row;
+    }
+
+    /** 弹出候选功能弹窗（code-20261225-30：窄版圆角小卡片、两列功能 + 底部通栏「自定义（不显示）」）。 */
+    private void showCustomFeaturePicker(final int slot) {
+        final String[] ids = CustomFeature.IDS;
+        final String current = CaptureController.getCustomSlot(this, slot);
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(true);
+        dialog.setCanceledOnTouchOutside(true);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable rootBg = new GradientDrawable();
+        rootBg.setColor(CARD_BG);
+        rootBg.setCornerRadius(dp(20));
+        rootBg.setStroke(dp(1), CARD_STROKE);
+        root.setBackground(rootBg);
+        root.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        // 标题行：强调色短竖条 + 标题 + 关闭
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        View accentBar = new View(this);
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setColor(ACCENT);
+        barBg.setCornerRadius(dp(2));
+        accentBar.setBackground(barBg);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(4), dp(16));
+        barLp.rightMargin = dp(8);
+        header.addView(accentBar, barLp);
+        TextView title = new TextView(this);
+        title.setText(R.string.custom_pick_title);
+        title.setTextSize(16);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(TEXT_TITLE);
+        title.setSingleLine(true);
+        header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = new TextView(this);
+        close.setText("✕");
+        close.setTextSize(15);
+        close.setTextColor(TEXT_HINT);
+        close.setGravity(Gravity.CENTER);
+        close.setOnClickListener(v -> dialog.dismiss());
+        header.addView(close, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        root.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // 功能网格：两列紧凑卡片
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams gridLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        gridLp.topMargin = dp(8);
+        root.addView(grid, gridLp);
+
+        LinearLayout rowBox = null;
+        int featureIndex = 0;
+        for (String fid : ids) {
+            if (CustomFeature.NONE.equals(fid)) {
+                continue;
+            }
+            final String featureId = fid;
+            if (featureIndex % 2 == 0) {
+                rowBox = new LinearLayout(this);
+                rowBox.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                if (featureIndex > 0) {
+                    rowLp.topMargin = dp(8);
+                }
+                grid.addView(rowBox, rowLp);
+            }
+            View tile = buildFeatureTile(fid, fid.equals(current), () -> {
+                applyCustomSlotSelection(slot, featureId);
+                dialog.dismiss();
+            });
+            LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(
+                    0, dp(42), 1f);
+            if (featureIndex % 2 == 1) {
+                tileLp.leftMargin = dp(8);
+            }
+            rowBox.addView(tile, tileLp);
+            featureIndex++;
+        }
+        if (featureIndex % 2 == 1 && rowBox != null) {
+            View filler = new View(this);
+            LinearLayout.LayoutParams fillerLp = new LinearLayout.LayoutParams(0, 1, 1f);
+            fillerLp.leftMargin = dp(8);
+            rowBox.addView(filler, fillerLp);
+        }
+
+        // 底部通栏：自定义（不显示）＝清空槽位
+        View noneTile = buildFeatureTile(CustomFeature.NONE, CustomFeature.NONE.equals(current), () -> {
+            applyCustomSlotSelection(slot, CustomFeature.NONE);
+            dialog.dismiss();
+        });
+        LinearLayout.LayoutParams noneLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
+        noneLp.topMargin = dp(8);
+        root.addView(noneTile, noneLp);
+
+        dialog.setContentView(root);
+        dialog.show();
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.width = dp(336);
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            lp.gravity = Gravity.CENTER;
+            lp.dimAmount = 0.35f;
+            w.setAttributes(lp);
+            w.setGravity(Gravity.CENTER);
+        }
+    }
+
+    /** 自定义功能弹窗里的单个小卡片（图标 + 名称，选中高亮，带圆形 ripple 按压反馈）。 */
+    private View buildFeatureTile(final String featureId, boolean selected, final Runnable onClick) {
+        boolean isNone = CustomFeature.NONE.equals(featureId);
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.HORIZONTAL);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setPadding(dp(10), 0, dp(8), 0);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(11));
+        if (isNone) {
+            bg.setColor(0x00FFFFFF);
+            bg.setStroke(dp(1), selected ? ACCENT : 0xFFCFD7E3, dp(4), dp(3));
+        } else if (selected) {
+            bg.setColor(0xFFE9F7F4);
+            bg.setStroke(dp(1), ACCENT);
+        } else {
+            bg.setColor(0xFFF4F6FA);
+        }
+        GradientDrawable mask = new GradientDrawable();
+        mask.setCornerRadius(dp(11));
+        mask.setColor(Color.WHITE);
+        RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(0x261F9E8C), bg, mask);
+        tile.setBackground(ripple);
+        tile.setClickable(true);
+        tile.setOnClickListener(v -> onClick.run());
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(CustomFeature.iconRes(featureId));
+        icon.setColorFilter(isNone ? TEXT_HINT : (selected ? ACCENT_DARK : TEXT_SUB));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        tile.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+        TextView label = new TextView(this);
+        label.setText(CustomFeature.labelRes(featureId));
+        label.setTextSize(13);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setTextColor(isNone ? TEXT_HINT : (selected ? ACCENT_DARK : TEXT_SUB)); // code-20261225-49：待选菜单文字改为灰色
+        label.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        labelLp.leftMargin = dp(8);
+        tile.addView(label, labelLp);
+
+        if (selected) {
+            TextView check = new TextView(this);
+            check.setText("✓");
+            check.setTextSize(12);
+            check.setTextColor(ACCENT);
+            check.setGravity(Gravity.CENTER);
+            tile.addView(check, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        }
+        return tile;
+    }
+
+    /** 两个槽位不允许重复同一功能：若与另一槽位冲突，自动交换两槽位内容。 */
+    private void applyCustomSlotSelection(int slot, String featureId) {
+        String prevSelf = CaptureController.getCustomSlot(this, slot);
+        String other = CaptureController.getCustomSlot(this, 1 - slot);
+        if (!CustomFeature.NONE.equals(featureId) && featureId.equals(other)) {
+            CaptureController.setCustomSlot(this, 1 - slot, prevSelf);
+        }
+        CaptureController.setCustomSlot(this, slot, featureId);
+        renderCustomSlots();
+    }
+
     /** 卡片内区块小标题。 */
     private TextView cardLabel(int textRes) {
         TextView tv = new TextView(this);
         tv.setText(textRes);
-        tv.setTextSize(14);
-        tv.setTextColor(TEXT_HINT);
+        // code-20261225-53：卡片标题加大到 16sp，颜色改为与选项同款灰色 TEXT_SUB（#5C6675）
+        tv.setTextSize(16);
+        tv.setTextColor(CARD_LABEL_TEXT);
+        // code-20261225-52：卡片标题字母间距稍微加大（0.05em）
+        tv.setLetterSpacing(0.05f);
+        // code-20261225-50：卡片标题改用 Roboto Black（900），并跳过统一正文字体覆盖
+        tv.setTypeface(getHeadingTypeface());
+        tv.setTag("skip_body_font");
         tv.setPadding(dp(2), 0, dp(2), dp(5));
         return tv;
     }
@@ -1347,27 +1794,38 @@ public class MainActivity extends Activity {
             Shizuku.requestPermission(REQ_SHIZUKU);
             return;
         }
-        CaptureController.playShutter(this);
-        moveTaskToBack(true);
-        // 悬浮球是全局 overlay，不会随 Activity 退后台而消失，截图前先隐藏，避免被截入主屏
-        FloatingBallService.setBallHidden(true);
-        handler.postDelayed(() -> CaptureController.capture(getApplicationContext(),
-                new CaptureController.Callback() {
-                    @Override
-                    public void onDone(int savedCount, String message, android.net.Uri shareUri) {
-                        FloatingBallService.setBallHidden(false);
-                        if (!getString(R.string.capture_success).equals(message)) {
+        final int delaySec = CaptureController.getCaptureDelaySeconds(this);
+        Runnable fire = () -> {
+            CaptureController.playShutter(this);
+            moveTaskToBack(true);
+            // 悬浮球是全局 overlay，不会随 Activity 退后台而消失，截图前先隐藏，避免被截入主屏
+            FloatingBallService.setBallHidden(true);
+            handler.postDelayed(() -> CaptureController.capture(getApplicationContext(),
+                    new CaptureController.Callback() {
+                        @Override
+                        public void onDone(int savedCount, String message, android.net.Uri shareUri) {
+                            FloatingBallService.setBallHidden(false);
+                            if (!getString(R.string.capture_success).equals(message)) {
+                                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                            }
+                            // code-20261225-57：截图后的 ShareBubble 彻底取消，不再弹分享气泡
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            FloatingBallService.setBallHidden(false);
                             Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                         }
-                        ShareBubble.show(MainActivity.this, shareUri);
-                    }
-
-                    @Override
-                    public void onError(String message) {
-                        FloatingBallService.setBallHidden(false);
-                        Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
-                    }
-                }), 150);
+                    }), 150);
+        };
+        // code-20261225-30：若自定义槽位启用了「截图延时」，等待 N 秒后再响快门并退后台截图
+        if (delaySec > 0) {
+            Toast.makeText(this, getString(R.string.capture_delay_start, delaySec),
+                    Toast.LENGTH_SHORT).show();
+            handler.postDelayed(fire, delaySec * 1000L);
+        } else {
+            fire.run();
+        }
     }
 
     // ==================== 应用内更新 ====================

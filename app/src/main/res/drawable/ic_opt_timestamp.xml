@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 时间命名：文档 + 时间行 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1F8F82"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M6,3.6 H18 Q20.2,3.6 20.2,5.8 V18.2 Q20.2,20.4 18,20.4 H6 Q3.8,20.4 3.8,18.2 V5.8 Q3.8,3.6 6,3.6 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1F8F82"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M7.6,8.2 H16.4 M7.6,12 H13.8 M7.6,15.8 H10.8" />
+</vector>

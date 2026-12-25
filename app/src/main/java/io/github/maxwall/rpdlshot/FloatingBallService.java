@@ -12,6 +12,7 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
@@ -41,12 +42,6 @@ public class FloatingBallService extends Service {
     private static final int NOTIF_ID = 2001;
     private static final int MENU_NOTIF_ID = 2002;
 
-    /** 贴边停靠时的整体不透明度（很淡，不遮挡页面）。 */
-    private static final float ALPHA_DOCKED = 0.10f;
-    /** 中部停留 / 按下拖动时的整体不透明度（中等淡化，不回实色）。 */
-    private static final float ALPHA_NORMAL = 0.50f;
-    /** 判定已贴边的距离阈值（dp）。 */
-    private static final int DOCK_EDGE_DP = 16;
     /** 松手时距边缘小于该距离才吸附到侧边（dp）；超出则留在中部。 */
     private static final int SNAP_EDGE_DP = 48;
 
@@ -67,6 +62,10 @@ public class FloatingBallService extends Service {
     private boolean longPressFired;
     private boolean capturing;
     private Runnable longPressRunnable;
+    /** code-20261225-30：截图延时倒计时气泡，占用原悬浮球位置，到点后移除再进入截图。 */
+    private TextView countdownView;
+    private WindowManager.LayoutParams countdownParams;
+    private Runnable countdownRunnable;
 
     /** 当前运行的服务实例，供 MainActivity 等外部组件控制悬浮球显隐。 */
     private static FloatingBallService instance;
@@ -133,6 +132,7 @@ public class FloatingBallService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        removeCountdown();
         removeMenu();
         if (ball != null) {
             try {
@@ -170,7 +170,6 @@ public class FloatingBallService extends Service {
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
         bg.setColor(0xCC132234);
-        bg.setStroke(dp(1), 0x666BE4CA);
         ball.setBackground(bg);
 
         ballParams = new WindowManager.LayoutParams(
@@ -204,7 +203,6 @@ public class FloatingBallService extends Service {
                         startY = ballParams.y;
                         moved = false;
                         longPressFired = false;
-                        ball.setAlpha(ALPHA_NORMAL);
                         cancelLongPress();
                         longPressRunnable = () -> {
                             if (!moved) {
@@ -244,7 +242,7 @@ public class FloatingBallService extends Service {
                             dockToEdge();
                             savePosition();
                         } else {
-                            applyDockAlpha();
+                            applyBallAppearance();
                         }
                         if (up && !moved && !longPressFired) {
                             // 单击：按当前模式截图；长按已弹菜单时松手不再误触发
@@ -262,13 +260,13 @@ public class FloatingBallService extends Service {
             if (suppressBall) {
                 ball.setVisibility(View.INVISIBLE);
             }
-            applyDockAlpha();
+            applyBallAppearance();
             if (nudgeAwayFromRecordCapsule()) {
                 try {
                     wm.updateViewLayout(ball, ballParams);
                 } catch (Exception ignored) {
                 }
-                applyDockAlpha();
+                applyBallAppearance();
                 savePosition();
             }
         } catch (Exception e) {
@@ -312,7 +310,7 @@ public class FloatingBallService extends Service {
             }
             savePosition();
         }
-        applyDockAlpha();
+        applyBallAppearance();
     }
 
     /** code-20261224-01：返回当前可见的截图悬浮球屏幕矩形；隐藏或未创建时返回 null。 */
@@ -402,17 +400,35 @@ public class FloatingBallService extends Service {
             wm.updateViewLayout(ball, ballParams);
         } catch (Exception ignored) {
         }
-        applyDockAlpha();
+        applyBallAppearance();
     }
 
-    /** 根据当前是否贴边切换透明度：贴边 30%，中部停留 50%。 */
-    private void applyDockAlpha() {
+    /**
+     * code-20261225-20：按偏好设置刷新悬浮球颜色与整体透明度；贴边/中部统一由滑块决定。
+     * code-20261225-22：去掉悬浮球外圈描边（不再有绿色外环）。
+     * code-20261225-25：颜色由色卡位置统一解析（彩色→柔和淡出到白→白到黑灰阶），
+     * 并按填充色亮度自动选择深灰/白色相机图标，保证任何底色上都看得清。
+     */
+    private void applyBallAppearance() {
         if (ball == null) return;
-        int size = ballParams.width;
-        int maxX = getResources().getDisplayMetrics().widthPixels - size;
-        int edge = dp(DOCK_EDGE_DP);
-        boolean docked = ballParams.x <= edge || ballParams.x >= maxX - edge;
-        ball.setAlpha(docked ? ALPHA_DOCKED : ALPHA_NORMAL);
+        int pos = CaptureController.getBallColorPos(this);
+        int fill = CaptureController.ballFillColorAtPos(pos);
+        int luminance = (Color.red(fill) * 299 + Color.green(fill) * 587
+                + Color.blue(fill) * 114) / 1000;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(fill);
+        ball.setColorFilter(luminance >= 160 ? 0xFF4B5563 : Color.WHITE);
+        ball.setBackground(bg);
+        ball.setAlpha(CaptureController.getBallAlphaPercent(this) / 100f);
+    }
+
+    /** 主界面拖动颜色/透明度滑块时实时刷新当前悬浮球外观。 */
+    public static void refreshAppearance() {
+        final FloatingBallService s = instance;
+        if (s != null) {
+            s.handler.post(s::applyBallAppearance);
+        }
     }
 
     private void savePosition() {
@@ -433,11 +449,99 @@ public class FloatingBallService extends Service {
             openMain();
             return;
         }
-        CaptureController.playShutter(this);
         capturing = true;
         removeMenu();
+        // code-20261225-30：若自定义槽位启用了「截图延时」，先显示倒计时气泡，到点才响快门并截图
+        int delaySec = CaptureController.getCaptureDelaySeconds(this);
+        if (delaySec > 0) {
+            startCountdownCapture(mode, delaySec);
+        } else {
+            performCapture(mode);
+        }
+    }
+
+    /** 在悬浮球原位显示倒计时圆泡（N → 1），期间隐藏原球并吞掉该区域触摸，倒计时结束进入截图。 */
+    private void startCountdownCapture(final int mode, final int seconds) {
+        removeCountdown();
+        if (ball != null) {
+            ball.setVisibility(View.INVISIBLE);
+        }
+        final TextView cd = new TextView(this);
+        cd.setGravity(Gravity.CENTER);
+        cd.setTextColor(Color.WHITE);
+        cd.setTextSize(20f);
+        cd.setTypeface(Typeface.DEFAULT_BOLD);
+        cd.setText(String.valueOf(seconds));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(0xEB132234);
+        cd.setBackground(bg);
+        // 倒计时期间接收并消费点击，避免点到下层应用
+        cd.setClickable(true);
+        countdownView = cd;
+        countdownParams = new WindowManager.LayoutParams(
+                dp(52), dp(52),
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        countdownParams.gravity = Gravity.TOP | Gravity.START;
+        if (ballParams != null) {
+            countdownParams.x = ballParams.x;
+            countdownParams.y = ballParams.y;
+        } else {
+            countdownParams.x = getResources().getDisplayMetrics().widthPixels - dp(52) - dp(8);
+            countdownParams.y = getResources().getDisplayMetrics().heightPixels / 3;
+        }
+        try {
+            wm.addView(cd, countdownParams);
+        } catch (Exception e) {
+            countdownView = null;
+            performCapture(mode);
+            return;
+        }
+        countdownRunnable = new Runnable() {
+            int remaining = seconds;
+
+            @Override
+            public void run() {
+                if (countdownView == null) return;
+                remaining--;
+                if (remaining > 0) {
+                    countdownView.setText(String.valueOf(remaining));
+                    handler.postDelayed(this, 1000);
+                } else {
+                    removeCountdown();
+                    performCapture(mode);
+                }
+            }
+        };
+        handler.postDelayed(countdownRunnable, 1000);
+    }
+
+    private void removeCountdown() {
+        if (countdownRunnable != null) {
+            handler.removeCallbacks(countdownRunnable);
+            countdownRunnable = null;
+        }
+        if (countdownView != null) {
+            try {
+                wm.removeView(countdownView);
+            } catch (Exception ignored) {
+            }
+            countdownView = null;
+        }
+        countdownParams = null;
+    }
+
+    /** 实际触发截图：隐藏悬浮球 → 播快门（含震动）→ 200ms 后走统一截图。 */
+    private void performCapture(final int mode) {
         // 先隐藏悬浮球，等画面合成刷新后再截，避免把球截进图里
-        ball.setVisibility(View.INVISIBLE);
+        if (ball != null) {
+            ball.setVisibility(View.INVISIBLE);
+        }
+        CaptureController.playShutter(this);
         handler.postDelayed(() -> CaptureController.capture(getApplicationContext(), mode,
                 new CaptureController.Callback() {
                     @Override
@@ -449,7 +553,7 @@ public class FloatingBallService extends Service {
                         }
                         CaptureController.notifyResult(FloatingBallService.this,
                                 getString(R.string.app_name), message);
-                        ShareBubble.show(FloatingBallService.this, shareUri);
+                        // code-20261225-57：截图后的 ShareBubble 彻底取消，不再弹分享气泡
                     }
 
                     @Override
@@ -471,65 +575,87 @@ public class FloatingBallService extends Service {
 
     // ---------------- 长按菜单 ----------------
 
+    /** code-20261225-31：与主界面「自定义功能」弹窗同款的浅色圆角卡片菜单（已移除「真实光源」项）。 */
     private void showMenu() {
         if (menu != null) {
             removeMenu();
             return;
         }
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xF2132234);
-        bg.setCornerRadius(dp(14));
-        bg.setStroke(dp(1), 0x556BE4CA);
-        box.setBackground(bg);
-        int pad = dp(6);
-        box.setPadding(pad, pad, pad, pad);
+        final int currentMode = CaptureController.getMode(this);
+        LinearLayout box = OverlayMenuUi.newCard(this);
+        box.addView(OverlayMenuUi.newHeader(this, getString(R.string.menu_title), this::removeMenu),
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        addMenuItem(box, R.string.menu_both, v -> {
-            prefs.edit().putInt(CaptureController.KEY_MODE, CaptureController.MODE_BOTH).apply();
-            notifyModeChanged();
-            removeMenu();
-            triggerCapture(CaptureController.MODE_BOTH);
-        });
-        addMenuItem(box, R.string.menu_main, v -> {
-            prefs.edit().putInt(CaptureController.KEY_MODE, CaptureController.MODE_MAIN).apply();
-            notifyModeChanged();
-            removeMenu();
-            triggerCapture(CaptureController.MODE_MAIN);
-        });
-        addMenuItem(box, R.string.menu_sub, v -> {
-            prefs.edit().putInt(CaptureController.KEY_MODE, CaptureController.MODE_SUB).apply();
-            notifyModeChanged();
-            removeMenu();
-            triggerCapture(CaptureController.MODE_SUB);
-        });
-        addDivider(box);
-        boolean realLight = CaptureController.isRealLight(this);
-        addToggleMenuItem(box, R.string.menu_real_light, realLight, v -> {
-            boolean enabled = !CaptureController.isRealLight(FloatingBallService.this);
-            CaptureController.setRealLight(FloatingBallService.this, enabled);
-            removeMenu();
-            Toast.makeText(FloatingBallService.this,
-                    enabled ? R.string.real_light_on : R.string.real_light_off,
-                    Toast.LENGTH_SHORT).show();
-        });
-        addMenuItem(box, R.string.menu_settings, v -> {
-            removeMenu();
-            openMain();
-        });
-        addMenuItem(box, R.string.menu_close_ball, v -> {
-            prefs.edit().putBoolean(CaptureController.KEY_BALL, false).apply();
-            removeMenu();
-            notifyBallStateChanged();
-            // 先同步关掉看门狗再停服务，避免关闭后又被兜底拉起
-            new Thread(() -> {
-                CaptureController.setBallWatchdog(getApplicationContext(), false);
-                handler.post(this::stopSelf);
-            }, "ball-watchdog-off").start();
-        });
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams gridLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        gridLp.topMargin = dp(8);
+        box.addView(grid, gridLp);
 
-        int menuW = dp(168);
+        LinearLayout row1 = OverlayMenuUi.newRow(this);
+        grid.addView(row1, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        row1.addView(OverlayMenuUi.newTile(this, R.drawable.ic_mode_both,
+                getString(R.string.menu_both), null, currentMode == CaptureController.MODE_BOTH,
+                () -> {
+                    prefs.edit().putInt(CaptureController.KEY_MODE, CaptureController.MODE_BOTH).apply();
+                    notifyModeChanged();
+                    removeMenu();
+                    triggerCapture(CaptureController.MODE_BOTH);
+                }), menuTileLp(false));
+        row1.addView(OverlayMenuUi.newTile(this, R.drawable.ic_mode_main,
+                getString(R.string.menu_main), null, currentMode == CaptureController.MODE_MAIN,
+                () -> {
+                    prefs.edit().putInt(CaptureController.KEY_MODE, CaptureController.MODE_MAIN).apply();
+                    notifyModeChanged();
+                    removeMenu();
+                    triggerCapture(CaptureController.MODE_MAIN);
+                }), menuTileLp(true));
+
+        LinearLayout row2 = OverlayMenuUi.newRow(this);
+        LinearLayout.LayoutParams row2Lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        row2Lp.topMargin = dp(8);
+        grid.addView(row2, row2Lp);
+        row2.addView(OverlayMenuUi.newTile(this, R.drawable.ic_mode_sub,
+                getString(R.string.menu_sub), null, currentMode == CaptureController.MODE_SUB,
+                () -> {
+                    prefs.edit().putInt(CaptureController.KEY_MODE, CaptureController.MODE_SUB).apply();
+                    notifyModeChanged();
+                    removeMenu();
+                    triggerCapture(CaptureController.MODE_SUB);
+                }), menuTileLp(false));
+        row2.addView(OverlayMenuUi.newTile(this, R.drawable.ic_opt_settings,
+                getString(R.string.menu_settings), null, false,
+                () -> {
+                    removeMenu();
+                    openMain();
+                }), menuTileLp(true));
+
+        View close = OverlayMenuUi.newDashedTile(this, R.drawable.ic_opt_close_ball,
+                getString(R.string.menu_close_ball), () -> {
+                    prefs.edit().putBoolean(CaptureController.KEY_BALL, false).apply();
+                    removeMenu();
+                    notifyBallStateChanged();
+                    // 先同步关掉看门狗再停服务，避免关闭后又被兜底拉起
+                    new Thread(() -> {
+                        CaptureController.setBallWatchdog(getApplicationContext(), false);
+                        handler.post(this::stopSelf);
+                    }, "ball-watchdog-off").start();
+                });
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
+        closeLp.topMargin = dp(8);
+        box.addView(close, closeLp);
+
+        int menuW = dp(300);
+        int menuH = dp(200);
         menuParams = new WindowManager.LayoutParams(
                 menuW,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -539,16 +665,24 @@ public class FloatingBallService extends Service {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
         menuParams.gravity = Gravity.TOP | Gravity.START;
-        // 菜单出现在球的上方偏左，避免超出屏幕
-        menuParams.x = Math.max(dp(8), Math.min(ballParams.x,
-                getResources().getDisplayMetrics().widthPixels - menuW - dp(8)));
-        menuParams.y = Math.max(dp(8), ballParams.y - dp(260));
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        menuParams.x = Math.max(dp(8), Math.min(ballParams.x, screenW - menuW - dp(8)));
+        int above = ballParams.y - menuH - dp(8);
+        int below = ballParams.y + ballParams.height + dp(8);
+        if (above >= dp(8)) {
+            menuParams.y = above;
+        } else if (below + menuH <= screenH - dp(8)) {
+            menuParams.y = below;
+        } else {
+            menuParams.y = Math.max(dp(8), Math.min(above, screenH - menuH - dp(8)));
+        }
 
-        // 先加全屏透明遮罩（z-order 在悬浮球之上、菜单之下）：
+        // 先加全屏遮罩（z-order 在悬浮球之上、菜单之下）：
         // 菜单窗口带 FLAG_NOT_TOUCH_MODAL，边界外的触摸会穿透；由遮罩接收这些触摸，
         // 点菜单外任意位置即关闭菜单并消费事件，避免穿透到下层 App / 游戏。
         menuScrim = new View(this);
-        menuScrim.setBackgroundColor(Color.TRANSPARENT);
+        menuScrim.setBackgroundColor(0x59000000);
         WindowManager.LayoutParams scrimParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -580,60 +714,13 @@ public class FloatingBallService extends Service {
         }
     }
 
-    private void addMenuItem(LinearLayout box, int textRes, View.OnClickListener l) {
-        TextView tv = new TextView(this);
-        tv.setText(textRes);
-        tv.setTextColor(0xFFE8EEF5);
-        tv.setTextSize(15);
-        tv.setPadding(dp(16), dp(12), dp(16), dp(12));
-        tv.setOnClickListener(l);
-        tv.setBackgroundColor(0x00000000);
-        box.addView(tv, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-    }
-
-    /** code-20261224-13：带右侧 ✓ 的开关行（「真实光源」）；点击切换后关闭菜单。 */
-    private void addToggleMenuItem(LinearLayout box, int textRes, boolean checked, View.OnClickListener l) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(16), dp(12), dp(16), dp(12));
-        row.setClickable(true);
-        row.setFocusable(true);
-        row.setOnClickListener(l);
-
-        TextView title = new TextView(this);
-        title.setText(textRes);
-        title.setTextColor(0xFFE8EEF5);
-        title.setTextSize(15);
-        row.addView(title, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        if (checked) {
-            TextView check = new TextView(this);
-            check.setText("✓");
-            check.setTextColor(0xFF6BE4CA);
-            check.setTextSize(16);
-            row.addView(check, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT));
+    private LinearLayout.LayoutParams menuTileLp(boolean second) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        if (second) {
+            lp.leftMargin = dp(8);
         }
-        box.addView(row, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
+        return lp;
     }
-
-    private void addDivider(LinearLayout box) {
-        View line = new View(this);
-        line.setBackgroundColor(0x33FFFFFF);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
-        lp.leftMargin = dp(10);
-        lp.rightMargin = dp(10);
-        box.addView(line, lp);
-    }
-
     private void removeMenu() {
         if (menu != null) {
             try {

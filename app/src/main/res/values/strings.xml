@@ -14,7 +14,7 @@
     <string name="start_shizuku_tip">Start the Shizuku service, then come back and authorize.</string>
     <string name="shizuku_not_installed">Shizuku not found. Install and start Shizuku first.</string>
 
-    <string name="mode_label">Capture mode</string>
+    <string name="mode_label">Mode</string>
     <string-array name="modes">
         <item>Both screens</item>
         <item>Main (top)</item>
@@ -30,7 +30,7 @@
     <string name="frame_only_switch_sub">Keeps no raw screen images</string>
     <string name="frame_only_hint">Both-screens + shell on only; originals restored on failure.</string>
 
-    <string name="color_label">Shell color</string>
+    <string name="color_label">Color</string>
     <string name="color_soon">Coming soon</string>
     <string name="color_hint">Both-screens + shell on only; affects _frame.png only.</string>
     <string name="color_hint_need">Needs Both screens + shell on</string>
@@ -47,7 +47,7 @@
     </string-array>
 
     <string name="ball_switch">Floating ball (capture in game)</string>
-    <string name="ball_switch_main">In-game floating ball</string>
+    <string name="ball_switch_main">Bubble</string>
     <string name="ball_switch_sub">Tap to capture · long-press for modes</string>
     <string name="overlay_hint">Needs overlay permission; drag, tap to capture, long-press for modes.</string>
     <string name="overlay_manual">Please enable the overlay permission in system settings.</string>
@@ -62,11 +62,33 @@
     <string name="ball_channel_desc">Keeps the floating ball available over games.</string>
     <string name="ball_notif_title">RPDLShot ball is running</string>
     <string name="ball_notif_text">Tap to capture · long-press for modes</string>
+    <string name="ball_color_label">Bubble color</string>
+    <string name="ball_alpha_label">Bubble opacity</string>
+    <string name="ball_hue_desc">Floating ball color</string>
+    <string name="ball_alpha_desc">Floating ball opacity</string>
+    <string name="ball_alpha_value">%1$d%%</string>
 
     <string name="sound_switch">Success sound</string>
     <string name="sound_switch_main">Capture sound</string>
     <string name="sound_switch_sub">Shutter sound when capturing</string>
     <string name="capture_now">Capture now</string>
+
+    <!-- code-20261225-27: left-card custom feature slots (selection UI only for now) -->
+    <string name="custom_slot_none">Custom</string>
+    <string name="custom_pick_title">Custom feature</string>
+    <string name="custom_pick_none">Custom (hidden)</string>
+    <string name="custom_pick_item">%1$s · %2$s</string>
+    <string name="custom_delay">Capture delay</string>
+    <string name="custom_real_light">Real light</string>
+    <string name="custom_boot">Start on boot</string>
+    <string name="custom_vibrate">Vibrate on capture</string>
+    <string name="custom_copy">Auto copy</string>
+    <string name="custom_timestamp">Timestamp names</string>
+    <string name="custom_jpeg">JPG output</string>
+    <string name="custom_type_switch">Switch</string>
+    <string name="custom_type_slider">Slider</string>
+    <string name="custom_value_seconds">%1$ds</string>
+    <string name="capture_delay_start">Capture in %1$d s</string>
 
     <string name="record_now">Shell record</string>
     <string name="record_stop">Stop recording</string>
@@ -111,6 +133,7 @@
     <string name="busy">Capturing, please wait</string>
     <string name="need_authorize">Open “RPDLShot” once to finish Shizuku authorization.</string>
 
+    <string name="menu_title">Capture</string>
     <string name="menu_both">Capture both</string>
     <string name="menu_main">Main only</string>
     <string name="menu_sub">Sub only</string>
@@ -123,6 +146,7 @@
     <string name="real_light_off">Real light: off</string>
 
     <!-- code-20261224-11: recording capsule long-press menu -->
+    <string name="record_menu_title">Recording</string>
     <string name="record_menu_high_res">High resolution</string>
     <string name="record_menu_high_res_desc">Compositing will take longer</string>
     <string name="record_high_res_on">High resolution: on</string>
@@ -158,4 +182,9 @@
     <string name="record_ball_channel_desc">Keep the recording ball available; tap to start or stop shell recording</string>
     <string name="record_ball_notif_title">RPDLShot recording ball</string>
     <string name="record_ball_notif_text">Tap the ball to start/stop dual-screen shell recording</string>
+    <string name="dino_hint_jump">Gamepad A to jump</string>
+    <string name="dino_game_over">GAME OVER</string>
+    <string name="dino_hint_restart">A to restart</string>
+    <string name="mario_hint_move">←→ Move · A Jump · Swipe to switch</string>
+    <string name="mario_clear">COURSE CLEAR!</string>
 </resources>

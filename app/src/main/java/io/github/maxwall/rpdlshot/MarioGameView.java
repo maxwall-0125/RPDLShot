@@ -724,13 +724,14 @@ public class MarioGameView extends View {
         canvas.restore();
     }
 
-    /** code-20261225-38：两页小游戏指示点（当前 Mario 页第 2 点高亮）。 */
+    /** code-20261225-67：四页小游戏指示点（当前 Mario 页第 2 点高亮）。 */
     private void drawPageDots(Canvas canvas, float vw) {
         float cx = vw / 2f;
         float y = 10f;
         float gap = 9f;
-        drawDot(canvas, cx - gap / 2f, y, false);
-        drawDot(canvas, cx + gap / 2f, y, true);
+        for (int i = 0; i < 4; i++) {
+            drawDot(canvas, cx + (i - 1.5f) * gap, y, i == 1);
+        }
     }
 
     private void drawDot(Canvas canvas, float x, float y, boolean active) {

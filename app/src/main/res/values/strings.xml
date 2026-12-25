@@ -187,4 +187,9 @@
     <string name="dino_hint_restart">A to restart</string>
     <string name="mario_hint_move">←→ Move · A Jump · Swipe to switch</string>
     <string name="mario_clear">COURSE CLEAR!</string>
+    <string name="breakout_hint_move">←→ Move · A Launch · Swipe to switch</string>
+    <string name="breakout_hint_launch">A to launch</string>
+    <string name="breakout_clear">STAGE CLEAR!</string>
+    <string name="snake_hint_move">←→↑↓ Move · Swipe to switch</string>
+    <string name="snake_hint_start">A to start</string>
 </resources>

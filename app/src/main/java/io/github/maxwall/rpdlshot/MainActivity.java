@@ -63,6 +63,8 @@ import android.widget.Toast;
 import androidx.core.content.res.ResourcesCompat;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 
 import rikka.shizuku.Shizuku;
 
@@ -116,6 +118,10 @@ public class MainActivity extends Activity {
     private LinearLayout customSlotsBox;
     /** code-20261225-36：两个自定义槽位均为“自定义”时显示的 Dino Runner。 */
     private RetroGamePager gamePager;
+    /** code-20261225-63：打方块整卡覆盖层（球吃左卡 UI / 点击结束恢复）。 */
+    private BreakoutCardOverlay breakoutOverlay;
+    /** code-20261225-67：贪吃蛇整卡覆盖层（左卡 UI 作障碍 / 点击重置）。 */
+    private SnakeCardOverlay snakeOverlay;
     private RadioGroup modeRow;
     private RadioGroup colorGroup;
     private TextView colorSoonView;
@@ -445,7 +451,15 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // ---------- 左主卡：截图模式 + 输出选项 ----------
-        LinearLayout leftCard = newCard();
+        // code-20261225-63：左卡包一层 FrameLayout，顶部叠加打方块整卡覆盖层，保持原线性布局样式不变
+        FrameLayout leftCardWrap = new FrameLayout(this);
+        GradientDrawable leftCardBg = new GradientDrawable();
+        leftCardBg.setColor(CARD_BG);
+        leftCardBg.setCornerRadius(dp(16));
+        leftCardWrap.setBackground(leftCardBg);
+        leftCardWrap.setClipToOutline(true);
+        LinearLayout leftCard = new LinearLayout(this);
+        leftCard.setOrientation(LinearLayout.VERTICAL);
         leftCard.setPadding(dp(18), dp(12), dp(18), dp(12));
         leftCard.addView(cardLabel(R.string.mode_label));
         modeRow = new RadioGroup(this);
@@ -515,8 +529,27 @@ public class MainActivity extends Activity {
         customSlotsBox = new LinearLayout(this);
         customSlotsBox.setOrientation(LinearLayout.VERTICAL);
         leftCard.addView(customSlotsBox);
+
+        // code-20261225-63：打方块整卡覆盖层；被球碰到的左卡 UI 视为可吃目标
+        breakoutOverlay = new BreakoutCardOverlay(this);
+        breakoutOverlay.setTargetViews(collectBreakoutEatTargets(leftCard, customSlotsBox));
+        // code-20261225-68：贪吃蛇覆盖层同样以左卡静态 UI 作为障碍来源，但分隔线作为可通过区域
+        snakeOverlay = new SnakeCardOverlay(this);
+        snakeOverlay.setTargetViews(collectSnakeObstacleTargets(leftCard, customSlotsBox));
+        // code-20261225-72：三个截图模式图标按外轮廓封边 + 内部填实采样，避免蛇钻入图标
+        List<View> modeIconViews = new ArrayList<>();
+        for (int i = 0; i < modeRow.getChildCount(); i++) {
+            modeIconViews.add(modeRow.getChildAt(i));
+        }
+        snakeOverlay.setSolidIconViews(modeIconViews);
+        leftCardWrap.addView(leftCard, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        leftCardWrap.addView(breakoutOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        leftCardWrap.addView(snakeOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         renderCustomSlots();
-        leftCol.addView(leftCard, colCardLp());
+        leftCol.addView(leftCardWrap, colCardLp());
 
         // ---------- 右主卡：外壳颜色 + 悬浮与提示 ----------
         LinearLayout rightCard = newCard();
@@ -1080,13 +1113,19 @@ public class MainActivity extends Activity {
         if (customSlotsBox == null) {
             return;
         }
-        // code-20261225-38：两个自定义槽位都选择「自定义（不显示）」时，在这 84dp 区域显示双页小游戏（Dino Runner + FC 像素闯关，左右滑动切换）
+        // code-20261225-38：两个自定义槽位都选择「自定义（不显示）」时，在这 84dp 区域显示小游戏（Dino Runner + FC 像素闯关 + 打方块 + 贪吃蛇，左右滑动切换）
         String slot0 = CaptureController.getCustomSlot(this, 0);
         String slot1 = CaptureController.getCustomSlot(this, 1);
         boolean bothCustom = CustomFeature.NONE.equals(slot0) && CustomFeature.NONE.equals(slot1);
         if (bothCustom) {
             if (gamePager == null) {
                 gamePager = new RetroGamePager(this);
+                if (breakoutOverlay != null) {
+                    breakoutOverlay.bind(gamePager);
+                }
+                if (snakeOverlay != null) {
+                    snakeOverlay.bind(gamePager);
+                }
                 gamePager.setCustomAreaClickListener(() -> showCustomFeaturePicker(0));
                 customSlotsBox.removeAllViews();
                 customSlotsBox.addView(gamePager, new LinearLayout.LayoutParams(
@@ -1094,10 +1133,47 @@ public class MainActivity extends Activity {
             }
             return;
         }
+        if (breakoutOverlay != null) {
+            breakoutOverlay.release();
+        }
+        if (snakeOverlay != null) {
+            snakeOverlay.release();
+        }
         gamePager = null;
         customSlotsBox.removeAllViews();
         customSlotsBox.addView(buildCustomSlotRow(0));
         customSlotsBox.addView(buildCustomSlotRow(1));
+    }
+
+    /** code-20261225-63：收集左卡可被球吃掉的 UI：Mode 标题、三个模式图标、分隔线、两行开关。 */
+    private List<View> collectBreakoutEatTargets(LinearLayout card, LinearLayout slotsBox) {
+        List<View> targets = new ArrayList<>();
+        for (int i = 0; i < card.getChildCount(); i++) {
+            View child = card.getChildAt(i);
+            if (child == slotsBox) {
+                continue;
+            }
+            if (child == modeRow) {
+                for (int j = 0; j < modeRow.getChildCount(); j++) {
+                    targets.add(modeRow.getChildAt(j));
+                }
+            } else {
+                targets.add(child);
+            }
+        }
+        return targets;
+    }
+
+    /** code-20261225-69：贪吃蛇障碍目标——与打方块一致，但排除行内细分隔线，允许蛇穿过分隔线且食物可刷新在分隔线上。 */
+    private List<View> collectSnakeObstacleTargets(LinearLayout card, LinearLayout slotsBox) {
+        List<View> targets = new ArrayList<>();
+        for (View v : collectBreakoutEatTargets(card, slotsBox)) {
+            if ("row_divider".equals(v.getTag())) {
+                continue;
+            }
+            targets.add(v);
+        }
+        return targets;
     }
 
     /** code-20261225-38：小游戏运行时拦截手柄/键盘输入，由 RetroGamePager 按当前页分发。 */
@@ -1446,6 +1522,7 @@ public class MainActivity extends Activity {
     private View divider() {
         View v = new View(this);
         v.setBackgroundColor(ROW_DIVIDER);
+        v.setTag("row_divider");
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
         lp.topMargin = dp(3);

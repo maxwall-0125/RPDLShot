@@ -390,13 +390,14 @@ public class DinoRunnerView extends View {
         drawPageDots(canvas);
     }
 
-    /** code-20261225-38：两页小游戏指示点（当前 Dino 页第 1 点高亮）。 */
+    /** code-20261225-67：四页小游戏指示点（当前 Dino 页第 1 点高亮）。 */
     private void drawPageDots(Canvas canvas) {
         float cx = getWidth() / 2f;
         float y = dp(10);
         float gap = dp(9);
-        drawDot(canvas, cx - gap / 2f, y, true);
-        drawDot(canvas, cx + gap / 2f, y, false);
+        for (int i = 0; i < 4; i++) {
+            drawDot(canvas, cx + (i - 1.5f) * gap, y, i == 0);
+        }
     }
 
     private void drawDot(Canvas canvas, float x, float y, boolean active) {

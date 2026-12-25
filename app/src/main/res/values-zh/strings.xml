@@ -187,4 +187,9 @@
     <string name="dino_hint_restart">A 重新开始</string>
     <string name="mario_hint_move">←→ 移动 · A 跳跃 · 滑动切换</string>
     <string name="mario_clear">COURSE CLEAR!</string>
+    <string name="breakout_hint_move">←→ 移动 · A 发球 · 滑动切换</string>
+    <string name="breakout_hint_launch">A 发球</string>
+    <string name="breakout_clear">STAGE CLEAR!</string>
+    <string name="snake_hint_move">←→↑↓ 移动 · 滑动切换</string>
+    <string name="snake_hint_start">A 开始</string>
 </resources>

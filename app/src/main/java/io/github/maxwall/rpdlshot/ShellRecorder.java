@@ -116,6 +116,7 @@ final class ShellRecorder {
         ParcelFileDescriptor mainPfd = null;
         ParcelFileDescriptor subPfd = null;
         ParcelFileDescriptor dualPfd = null;
+        ParcelFileDescriptor dualAudioPfd = null;
         try {
             // 给主界面退到后台留时间，避免把本应用界面录进开头
             Thread.sleep(450);
@@ -159,6 +160,27 @@ final class ShellRecorder {
                 closeQuietly(dualPfd);
                 dualPfd = svc.openDualMirrorFile();
                 if (dualPfd == null) throw new IOException("openDualMirrorFile returned null");
+                // code-20261225-01：系统内录 PCM（shell 侧 REMOTE_SUBMIX 采集）→ 合成时写入 AAC 音轨。
+                long audioStartAbs = svc.getDualMirrorAudioStartWallMs();
+                long videoFirstAbs = svc.getDualMirrorFirstFrameWallMs();
+                long audioTrimUs = 0L;
+                if (audioStartAbs > 0L && videoFirstAbs > audioStartAbs) {
+                    audioTrimUs = (videoFirstAbs - audioStartAbs) * 1000L;
+                }
+                try {
+                    dualAudioPfd = svc.openDualMirrorAudioFile();
+                } catch (Throwable t) {
+                    Log.w(TAG, "openDualMirrorAudioFile failed", t);
+                    dualAudioPfd = null;
+                }
+                long audioLen = dualAudioPfd != null ? dualAudioPfd.getStatSize() : 0L;
+                if (audioLen <= 0L) {
+                    closeQuietly(dualAudioPfd);
+                    dualAudioPfd = null;
+                }
+                Log.i(TAG, "plan A audio size=" + audioLen + " startAbs=" + audioStartAbs
+                        + " videoFirstAbs=" + videoFirstAbs
+                        + " trimUs=" + audioTrimUs);
                 final boolean highRes = CaptureController.isRecordHighRes(ctx);
                 final int outW = highRes ? HIGH_OUT_W : OUT_W;
                 final int outH = highRes ? HIGH_OUT_H : OUT_H;
@@ -166,7 +188,8 @@ final class ShellRecorder {
                 Log.i(TAG, "compose spec " + outW + "x" + outH + " bitrate=" + outBitrate
                         + " highRes=" + highRes);
                 DualScreenCompositor compositor = new DualScreenCompositor(
-                        ctx, color, dualPfd, outputPfd.getFileDescriptor(), pct -> progress = pct,
+                        ctx, color, dualPfd, dualAudioPfd, audioTrimUs,
+                        outputPfd.getFileDescriptor(), pct -> progress = pct,
                         outW, outH, outBitrate);
                 boolean composed = compositor.compose();
                 if (composed) {
@@ -287,6 +310,7 @@ final class ShellRecorder {
             closeQuietly(mainPfd);
             closeQuietly(subPfd);
             closeQuietly(dualPfd);
+            closeQuietly(dualAudioPfd);
             if (svc != null) {
                 try {
                     svc.deleteRecordFiles();

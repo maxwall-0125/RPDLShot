@@ -103,6 +103,9 @@ final class DualScreenCompositor {
     private final ParcelFileDescriptor mainPfd;
     private final ParcelFileDescriptor subPfd;
     private final ParcelFileDescriptor dualPfd;
+    /** code-20261225-01：系统内录 PCM 文件（可选）；合成时编码为 AAC 音轨一并写入。 */
+    private final ParcelFileDescriptor audioPfd;
+    private final long audioTrimUs;
     private final boolean singleDual;
     private final FileDescriptor outFd;
     private final long subTrimUs;
@@ -127,6 +130,8 @@ final class DualScreenCompositor {
     private Handler mainHandler;
     private HandlerThread textureThread;
     private int trackIndex = -1;
+    private int audioTrackIndex = -1;
+    private AacTrackEncoder.Result encodedAudio;
     private boolean muxerStarted = false;
     private final MediaCodec.BufferInfo encInfo = new MediaCodec.BufferInfo();
 
@@ -172,6 +177,8 @@ final class DualScreenCompositor {
         this.mainPfd = mainPfd;
         this.subPfd = subPfd;
         this.dualPfd = null;
+        this.audioPfd = null;
+        this.audioTrimUs = 0L;
         this.singleDual = false;
         this.outFd = outFd;
         this.subTrimUs = Math.max(0L, subTrimUs);
@@ -194,11 +201,21 @@ final class DualScreenCompositor {
     DualScreenCompositor(Context ctx, int color, ParcelFileDescriptor dualPfd,
                          FileDescriptor outFd, ProgressListener progressListener,
                          int outW, int outH, int outBitrate) {
+        this(ctx, color, dualPfd, null, 0L, outFd, progressListener, outW, outH, outBitrate);
+    }
+
+    /** code-20261225-01：方案 A 单路输入 + 可选系统内录 PCM 音轨（audioTrimUs 为音频开头裁剪量）。 */
+    DualScreenCompositor(Context ctx, int color, ParcelFileDescriptor dualPfd,
+                         ParcelFileDescriptor audioPfd, long audioTrimUs,
+                         FileDescriptor outFd, ProgressListener progressListener,
+                         int outW, int outH, int outBitrate) {
         this.ctx = ctx.getApplicationContext();
         this.color = color;
         this.mainPfd = null;
         this.subPfd = null;
         this.dualPfd = dualPfd;
+        this.audioPfd = audioPfd;
+        this.audioTrimUs = Math.max(0L, audioTrimUs);
         this.singleDual = true;
         this.outFd = outFd;
         this.subTrimUs = 0L;
@@ -250,6 +267,16 @@ final class DualScreenCompositor {
                 // 个别封装未写 duration：退化为按视频轨时间戳推算的保守值
                 durationUs = singleDual ? dual.durationUs : Math.max(main.durationUs, sub.durationUs);
                 if (durationUs <= 0) throw new IOException("bad raw duration");
+            }
+            // code-20261225-01：先把内录 PCM 编成 AAC 采样列表（失败不影响纯视频成片）。
+            if (audioPfd != null) {
+                long audioT0 = SystemClock.elapsedRealtime();
+                encodedAudio = AacTrackEncoder.encode(audioPfd, audioTrimUs, durationUs);
+                Log.i(TAG, "audio track " + (encodedAudio == null ? "unavailable"
+                        : ("ready samples=" + encodedAudio.samples.size()
+                        + " pcmMs=" + (encodedAudio.pcmDurationUs / 1000)))
+                        + " trimMs=" + (audioTrimUs / 1000)
+                        + " costMs=" + (SystemClock.elapsedRealtime() - audioT0));
             }
             long totalFramesL = (durationUs + 1_000_000L / OUT_FPS - 1) / (1_000_000L / OUT_FPS);
             int totalFrames = (int) Math.max(1, Math.min(totalFramesL, 20_000));
@@ -931,8 +958,27 @@ final class DualScreenCompositor {
                 if (muxerStarted) throw new IllegalStateException("output format changed twice");
                 MediaFormat newFormat = codec.getOutputFormat();
                 trackIndex = muxer.addTrack(newFormat);
+                int aIdx = -1;
+                if (encodedAudio != null && !encodedAudio.isEmpty()) {
+                    try {
+                        aIdx = muxer.addTrack(encodedAudio.format);
+                    } catch (Throwable t) {
+                        Log.e(TAG, "add audio track failed, fallback video-only", t);
+                        aIdx = -1;
+                    }
+                }
                 muxer.start();
                 muxerStarted = true;
+                if (aIdx >= 0) {
+                    audioTrackIndex = aIdx;
+                    MediaCodec.BufferInfo ai = new MediaCodec.BufferInfo();
+                    for (AacTrackEncoder.Sample sample : encodedAudio.samples) {
+                        ai.set(0, sample.data.length, sample.ptsUs, 0);
+                        muxer.writeSampleData(aIdx, ByteBuffer.wrap(sample.data), ai);
+                    }
+                    Log.i(TAG, "audio muxed samples=" + encodedAudio.samples.size()
+                            + " track=" + aIdx);
+                }
                 continue;
             }
             if (outIdx >= 0) {
@@ -1024,6 +1070,8 @@ final class DualScreenCompositor {
         texProgram = 0;
         oesProgram = 0;
         try {
+            encodedAudio = null;
+            audioTrackIndex = -1;
             if (muxer != null) {
                 try {
                     muxer.release();

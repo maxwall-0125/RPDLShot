@@ -77,8 +77,44 @@ public final class CaptureService extends ICapture.Stub {
     }
 
     public void destroy() {
+        ballWatchdogEnabled = false;
         System.exit(0);
     }
+
+    // ==================== 悬浮球常驻看门狗（code-20261225-11） ====================
+    private final Object ballWatchdogLock = new Object();
+    private volatile boolean ballWatchdogEnabled = false;
+    private Thread ballWatchdogThread;
+
+    @Override
+    public void setBallWatchdog(boolean enabled) {
+        synchronized (ballWatchdogLock) {
+            ballWatchdogEnabled = enabled;
+            if (enabled) {
+                if (ballWatchdogThread == null || !ballWatchdogThread.isAlive()) {
+                    ballWatchdogThread = new Thread(() -> {
+                        while (ballWatchdogEnabled) {
+                            try {
+                                Thread.sleep(600);
+                            } catch (InterruptedException e) {
+                                break;
+                            }
+                            if (!ballWatchdogEnabled) break;
+                            // 主应用进程不在（被划掉/回收）时，用 shell 身份重新拉起悬浮球前台服务
+                            int alive = exec("pidof", "io.github.maxwall.rpdlshot");
+                            if (alive != 0) {
+                                exec("am", "start-foreground-service", "-n",
+                                        "io.github.maxwall.rpdlshot/.FloatingBallService");
+                            }
+                        }
+                    }, "rpdl-ball-watchdog");
+                    ballWatchdogThread.setDaemon(true);
+                    ballWatchdogThread.start();
+                }
+            }
+        }
+    }
+
 
     /** 安装包临时落点：/data/local/tmp 下 system_server 可读；外部私有 cache 走 fuse，system_server 无权读取。 */
     private static final String INSTALL_TMP = "/data/local/tmp/rpdl_update.apk";
@@ -542,6 +578,197 @@ public final class CaptureService extends ICapture.Stub {
     private DisplayMirrorEncoder dualMirrorEncoder;
     private static final String DUAL_MIRROR_MP4_PATH = "/data/local/tmp/rpdl_rec_dual.mp4";
 
+    // code-20261225-01 / -02：系统内录验证版。CaptureService 实际以 root 身份运行，root 直接建 AudioRecord
+    // 会被 AudioPolicyService 以 capture not allowed 拒绝；改为拉起子进程并降权到 shell(uid 2000)，
+    // 借用 com.android.shell 的 CAPTURE_AUDIO_OUTPUT 用 REMOTE_SUBMIX 采集系统播放混音。
+    private static final String DUAL_MIRROR_AUDIO_PATH = "/data/local/tmp/rpdl_rec_dual_audio.pcm";
+    private static final int DUAL_AUDIO_SAMPLE_RATE = 48000;
+    private static final int DUAL_AUDIO_CHANNELS = 2;
+    private Process dualAudioProcess;
+    private BufferedReader dualAudioReader;
+    private volatile long dualAudioStartAbsMs = 0L;
+    private volatile long dualAudioBytes = 0L;
+    private volatile long dualFirstFrameWallMs = 0L;
+    private volatile String dualAudioError = null;
+
+    /** 取当前捕获服务 APK 路径：先问 PackageManager，拿不到再从 classpath 兜底。 */
+    private static String resolveOwnApkPath() {
+        Process q = null;
+        try {
+            q = new ProcessBuilder("pm", "path", "io.github.maxwall.rpdlshot").start();
+            BufferedReader br = new BufferedReader(new InputStreamReader(q.getInputStream(), "UTF-8"));
+            String line;
+            while ((line = br.readLine()) != null) {
+                line = line.trim();
+                if (line.startsWith("package:")) {
+                    String path = line.substring("package:".length()).trim();
+                    if (path.endsWith("/base.apk")) {
+                        Log.e(TAG, "dual audio apk path from pm=" + path);
+                        return path;
+                    }
+                }
+            }
+            q.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Throwable t) {
+            Log.e(TAG, "pm path probe failed", t);
+        } finally {
+            if (q != null) q.destroy();
+        }
+        String prop = null;
+        try {
+            prop = System.getProperty("java.class.path");
+        } catch (Throwable ignored) {
+        }
+        String env = null;
+        try {
+            env = System.getenv("CLASSPATH");
+        } catch (Throwable ignored) {
+        }
+        String[] candidates = new String[]{prop, env};
+        for (int i = 0; i < candidates.length; i++) {
+            String cp = candidates[i];
+            Log.e(TAG, "dual audio apk probe " + (i == 0 ? "prop" : "env") + "=" + cp);
+            if (cp == null) continue;
+            for (String part : cp.split(":")) {
+                if (part.endsWith(".apk")) return part;
+            }
+        }
+        try {
+            java.net.URL url = CaptureService.class.getProtectionDomain().getCodeSource().getLocation();
+            Log.i(TAG, "dual audio apk probe codeSource=" + url);
+            if (url != null && url.getPath() != null && url.getPath().endsWith(".apk")) {
+                return url.getPath();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private synchronized void startDualMirrorAudio() {
+        stopDualMirrorAudio();
+        dualAudioStartAbsMs = 0L;
+        dualAudioBytes = 0L;
+        dualAudioError = null;
+        File out = new File(DUAL_MIRROR_AUDIO_PATH);
+        if (out.exists()) out.delete();
+        try {
+            ProcessBuilder pb = new ProcessBuilder("/system/bin/app_process", "/system/bin",
+                    "io.github.maxwall.rpdlshot.RemoteSubmixCapture", DUAL_MIRROR_AUDIO_PATH);
+            String apkPath = resolveOwnApkPath();
+            if (apkPath == null) {
+                dualAudioError = "apk path unknown";
+                Log.e(TAG, "start dual audio failed: apk path unknown");
+                return;
+            }
+            pb.environment().put("CLASSPATH", apkPath);
+            pb.redirectErrorStream(true);
+            Process proc = pb.start();
+            BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream(), "UTF-8"));
+            dualAudioProcess = proc;
+            dualAudioReader = reader;
+            final long spawnAbs = SystemClock.elapsedRealtime();
+            final long deadline = spawnAbs + 5000L;
+            String readyLine = null;
+            boolean failed = false;
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (reader.ready()) {
+                    String line = reader.readLine();
+                    if (line == null) {
+                        failed = true;
+                        break;
+                    }
+                    Log.i(TAG, "dual audio helper: " + line);
+                    if (line.startsWith("AUDIO_READY ")) {
+                        readyLine = line;
+                        break;
+                    }
+                    if (line.startsWith("AUDIO_FAIL")) {
+                        failed = true;
+                        break;
+                    }
+                } else {
+                    boolean exited = false;
+                    try {
+                        proc.exitValue();
+                        exited = true;
+                    } catch (IllegalThreadStateException ignored) {
+                    }
+                    if (exited) {
+                        String tail;
+                        while ((tail = reader.readLine()) != null) {
+                            Log.e(TAG, "dual audio helper: " + tail);
+                        }
+                        failed = true;
+                        break;
+                    }
+                    try {
+                        Thread.sleep(20L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+            if (readyLine == null) {
+                dualAudioError = failed ? "helper failed before ready" : "helper ready timeout";
+                Log.e(TAG, "start dual audio failed: " + dualAudioError);
+                try {
+                    proc.destroyForcibly();
+                } catch (Throwable ignored) {
+                }
+                dualAudioProcess = null;
+                dualAudioReader = null;
+                return;
+            }
+            long startAbs = SystemClock.elapsedRealtime();
+            String[] parts = readyLine.trim().split(" ");
+            if (parts.length >= 2) {
+                try {
+                    startAbs = Long.parseLong(parts[1]);
+                } catch (Throwable ignored) {
+                }
+            }
+            dualAudioStartAbsMs = startAbs;
+            Log.i(TAG, "dual audio started source=REMOTE_SUBMIX helper=uid2000 sr=" + DUAL_AUDIO_SAMPLE_RATE
+                    + " ch=" + DUAL_AUDIO_CHANNELS + " startAbs=" + dualAudioStartAbsMs);
+        } catch (Throwable t) {
+            dualAudioError = String.valueOf(t);
+            Log.e(TAG, "start dual audio failed", t);
+        }
+    }
+
+    private synchronized void stopDualMirrorAudio() {
+        Process proc = dualAudioProcess;
+        if (proc != null) {
+            try {
+                proc.destroy();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (!proc.waitFor(1500L, TimeUnit.MILLISECONDS)) {
+                    proc.destroyForcibly();
+                }
+            } catch (Throwable ignored) {
+                try {
+                    proc.destroyForcibly();
+                } catch (Throwable ignored2) {
+                }
+            }
+        }
+        dualAudioProcess = null;
+        BufferedReader reader = dualAudioReader;
+        if (reader != null) {
+            try {
+                reader.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        dualAudioReader = null;
+        File f = new File(DUAL_MIRROR_AUDIO_PATH);
+        dualAudioBytes = f.exists() ? f.length() : 0L;
+        Log.i(TAG, "dual audio stopped bytes=" + dualAudioBytes + " err=" + dualAudioError);
+    }
+
     @Override
     public synchronized int startDualMirror(int width, int height, int fps, int bitrate,
                                             int mirrorDisplayId, String displayName) {
@@ -551,6 +778,8 @@ public final class CaptureService extends ICapture.Stub {
             if (out.exists()) out.delete();
             Log.i(TAG, "startDualMirror uid=" + android.os.Process.myUid()
                     + " display=" + mirrorDisplayId + "size=" + width + "x" + height);
+            // 先起内录音频，再起视频镜像；音频起点略早于视频首帧，合成时按墙钟差裁剪开头。
+            startDualMirrorAudio();
             DisplayMirrorEncoder enc = new DisplayMirrorEncoder(width, height, fps, bitrate, out,
                     mirrorDisplayId, displayName,
                     android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
@@ -558,6 +787,7 @@ public final class CaptureService extends ICapture.Stub {
             dualMirrorEncoder = enc;
             return 0;
         } catch (Throwable t) {
+            stopDualMirrorAudio();
             dualMirrorEncoder = null;
             Log.e(TAG, "startDualMirror failed", t);
             return -1;
@@ -568,10 +798,18 @@ public final class CaptureService extends ICapture.Stub {
     public synchronized int stopDualMirror() {
         DisplayMirrorEncoder enc = dualMirrorEncoder;
         dualMirrorEncoder = null;
-        if (enc == null) return -1;
-        boolean ok = enc.stop();
-        Log.i(TAG, "stopDualMirror ok=" + ok + " firstFrameAbs=" + enc.getFirstFrameWallMs());
-        return ok ? 0 : -1;
+        boolean ok = false;
+        long ff = 0L;
+        if (enc != null) {
+            ok = enc.stop();
+            ff = enc.getFirstFrameWallMs();
+        }
+        dualFirstFrameWallMs = ff;
+        stopDualMirrorAudio();
+        Log.i(TAG, "stopDualMirror ok=" + ok + " firstFrameAbs=" + ff
+                + " audioStartAbs=" + dualAudioStartAbsMs + " audioBytes=" + dualAudioBytes
+                + " audioErr=" + dualAudioError);
+        return enc != null && ok ? 0 : -1;
     }
 
     @Override
@@ -582,6 +820,28 @@ public final class CaptureService extends ICapture.Stub {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    @Override
+    public ParcelFileDescriptor openDualMirrorAudioFile() {
+        try {
+            File f = new File(DUAL_MIRROR_AUDIO_PATH);
+            if (!f.exists() || f.length() <= 0) return null;
+            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        } catch (IOException e) {
+            Log.w(TAG, "openDualMirrorAudioFile failed", e);
+            return null;
+        }
+    }
+
+    @Override
+    public long getDualMirrorFirstFrameWallMs() {
+        return dualFirstFrameWallMs;
+    }
+
+    @Override
+    public long getDualMirrorAudioStartWallMs() {
+        return dualAudioStartAbsMs;
     }
 
     /**
@@ -690,8 +950,11 @@ public final class CaptureService extends ICapture.Stub {
             } catch (Throwable ignored) {
             }
         }
+        stopDualMirrorAudio();
         File dualMp4 = new File(DUAL_MIRROR_MP4_PATH);
         if (dualMp4.exists()) dualMp4.delete();
+        File dualAudio = new File(DUAL_MIRROR_AUDIO_PATH);
+        if (dualAudio.exists()) dualAudio.delete();
         deleteRecursive(new File(SUB_FRAME_DIR));
     }
     public ParcelFileDescriptor capture(int role) {

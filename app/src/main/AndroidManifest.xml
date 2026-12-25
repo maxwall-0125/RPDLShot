@@ -68,7 +68,8 @@
         <!-- 可拖动悬浮球（前台服务保活） -->
         <service
             android:name=".FloatingBallService"
-            android:exported="false"
+            android:exported="true"
+            android:stopWithTask="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

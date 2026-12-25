@@ -54,6 +54,8 @@ public final class CaptureController {
     public static final String KEY_MODE = "mode";
     public static final String KEY_SOUND = "capture_sound";
     public static final String KEY_BALL = "ball_enabled";
+    /** code-20261225-08：首次进入的悬浮球引导是否已展示过（无论选开启还是稍后都记一次）。 */
+    public static final String KEY_BALL_GUIDE_DONE = "ball_guide_done";
     public static final String KEY_BALL_X = "ball_x";
     public static final String KEY_BALL_Y = "ball_y";
     public static final String KEY_FRAME = "frame_enabled";
@@ -472,6 +474,16 @@ public final class CaptureController {
     /**
      * 录屏路径复用截图用的常驻 Shizuku UserService：已有缓存直接返回，否则等待预热绑定结束或自行绑定。
      */
+
+    /** code-20261225-11：通知常驻 shell 侧看门狗开启/关闭悬浮球保活。 */
+    static void setBallWatchdog(Context ctx, boolean enabled) {
+        try {
+            acquireService(ctx).setBallWatchdog(enabled);
+        } catch (Throwable t) {
+            Log.w(TAG, "setBallWatchdog failed: " + enabled, t);
+        }
+    }
+
     static ICapture acquireService(Context ctx) throws Exception {
         ICapture s = cachedService;
         if (s != null) return s;

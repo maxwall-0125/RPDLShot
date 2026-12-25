@@ -22,11 +22,11 @@
     </string-array>
 
     <string name="frame_switch">生成带壳合成图（真机外壳）</string>
-    <string name="frame_switch_main">生成带壳合成图</string>
+    <string name="frame_switch_main">带壳合成</string>
     <string name="frame_switch_sub">使用真机外壳模板</string>
     <string name="frame_hint">仅双屏生效：额外生成 _frame.png，原图保留。</string>
     <string name="frame_only_switch">仅保存带壳合成图（不存上下屏原图）</string>
-    <string name="frame_only_switch_main">仅保存合成图</string>
+    <string name="frame_only_switch_main">仅存合成</string>
     <string name="frame_only_switch_sub">不保留上下屏原图</string>
     <string name="frame_only_hint">仅双屏 + 带壳时生效；失败自动回退存原图。</string>
 
@@ -47,19 +47,25 @@
     </string-array>
 
     <string name="ball_switch">悬浮球（游戏内一键截图）</string>
-    <string name="ball_switch_main">游戏内悬浮球</string>
-    <string name="ball_switch_sub">一键快捷截图</string>
+    <string name="ball_switch_main">悬浮截图</string>
+    <string name="ball_switch_sub">一键截图，长按切换模式</string>
     <string name="overlay_hint">需允许悬浮窗；可拖动，单击截图、长按选模式。</string>
     <string name="overlay_manual">请在系统设置中手动开启悬浮窗权限</string>
     <string name="overlay_need">需要「显示在其他应用上层」权限，请在系统设置中开启后重试</string>
     <string name="ball_on_tip">悬浮球已开启：单击截图，长按选模式</string>
+    <string name="ball_guide_title">开启截图悬浮球</string>
+    <string name="ball_guide_msg">单击悬浮球截图，长按可切换模式或关闭</string>
+    <string name="ball_guide_open">开启悬浮球</string>
+    <string name="ball_guide_later">稍后</string>
+    <string name="ball_footer_open">开启悬浮球</string>
     <string name="ball_channel">悬浮球服务</string>
     <string name="ball_channel_desc">保持悬浮球在游戏上层可用</string>
     <string name="ball_notif_title">RPDLShot 悬浮球运行中</string>
     <string name="ball_notif_text">单击截图 · 长按选择模式</string>
 
     <string name="sound_switch">截图成功提示音</string>
-    <string name="sound_switch_main">截图提示音</string>
+    <string name="sound_switch_main">截图音效</string>
+    <string name="sound_switch_sub">截图时播放快门音</string>
     <string name="capture_now">立即截图</string>
 
     <string name="record_now">带壳录屏</string>

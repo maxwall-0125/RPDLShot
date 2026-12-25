@@ -48,11 +48,16 @@
 
     <string name="ball_switch">Floating ball (capture in game)</string>
     <string name="ball_switch_main">In-game floating ball</string>
-    <string name="ball_switch_sub">One-tap quick capture</string>
+    <string name="ball_switch_sub">Tap to capture · long-press for modes</string>
     <string name="overlay_hint">Needs overlay permission; drag, tap to capture, long-press for modes.</string>
     <string name="overlay_manual">Please enable the overlay permission in system settings.</string>
     <string name="overlay_need">“Display over other apps” permission is required. Enable it in system settings and retry.</string>
     <string name="ball_on_tip">Ball on: tap to capture, long-press for modes.</string>
+    <string name="ball_guide_title">Turn on screenshot ball</string>
+    <string name="ball_guide_msg">Tap the floating ball to capture; long-press to switch modes or hide it.</string>
+    <string name="ball_guide_open">Turn on ball</string>
+    <string name="ball_guide_later">Later</string>
+    <string name="ball_footer_open">Turn on floating ball</string>
     <string name="ball_channel">Floating ball service</string>
     <string name="ball_channel_desc">Keeps the floating ball available over games.</string>
     <string name="ball_notif_title">RPDLShot ball is running</string>
@@ -60,6 +65,7 @@
 
     <string name="sound_switch">Success sound</string>
     <string name="sound_switch_main">Capture sound</string>
+    <string name="sound_switch_sub">Shutter sound when capturing</string>
     <string name="capture_now">Capture now</string>
 
     <string name="record_now">Shell record</string>

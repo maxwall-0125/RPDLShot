@@ -1,5 +1,6 @@
 package io.github.maxwall.rpdlshot;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -73,6 +74,8 @@ public class FloatingBallService extends Service {
     private static volatile boolean suppressBall = false;
     /** 悬浮球菜单切换模式后通知前台界面刷新单选框（由 MainActivity 注册，onPause 置空）。 */
     public static volatile Runnable modeChangedListener;
+    /** code-20261225-08：悬浮球启停状态变化后通知前台刷新页脚「开启悬浮球」入口。 */
+    public static volatile Runnable ballStateListener;
 
     @Override
     public void onCreate() {
@@ -82,13 +85,44 @@ public class FloatingBallService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         // 后台预热截图服务，让悬浮球首次点击也能直接走热连接
         CaptureController.warmUp(this);
+        // code-20261225-11：由常驻 shell 侧进程看门狗兜底，应用被划掉/回收后自动把悬浮球拉回来
+        new Thread(() -> CaptureController.setBallWatchdog(
+                getApplicationContext(), true), "ball-watchdog-on").start();
         startForegroundCompat();
         addBall();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         return START_STICKY;
+    }
+
+    /**
+     * code-20261225-08：主界面任务被划掉后，悬浮球不随之退出。
+     * 正常情况前台服务会继续存活（manifest stopWithTask=false）；这里再排一次短延时重启兜底。
+     */
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (prefs != null && prefs.getBoolean(CaptureController.KEY_BALL, true)
+                && Settings.canDrawOverlays(this)) {
+            try {
+                Intent restart = new Intent(this, FloatingBallService.class);
+                int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+                PendingIntent pi = Build.VERSION.SDK_INT >= 26
+                        ? PendingIntent.getForegroundService(this, 0, restart, flags)
+                        : PendingIntent.getService(this, 0, restart, flags);
+                AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (am != null) {
+                    am.set(AlarmManager.RTC, System.currentTimeMillis() + 600, pi);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
@@ -108,6 +142,7 @@ public class FloatingBallService extends Service {
             ball = null;
         }
         instance = null;
+        notifyBallStateChanged();
         super.onDestroy();
     }
 
@@ -321,6 +356,16 @@ public class FloatingBallService extends Service {
     }
 
     /** 菜单切换截图模式后，通知前台 MainActivity 同步单选框（回调在主线程）。 */
+    private static void notifyBallStateChanged() {
+        Runnable r = ballStateListener;
+        if (r != null) {
+            try {
+                r.run();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private static void notifyModeChanged() {
         Runnable r = modeChangedListener;
         if (r != null) {
@@ -476,7 +521,12 @@ public class FloatingBallService extends Service {
         addMenuItem(box, R.string.menu_close_ball, v -> {
             prefs.edit().putBoolean(CaptureController.KEY_BALL, false).apply();
             removeMenu();
-            stopSelf();
+            notifyBallStateChanged();
+            // 先同步关掉看门狗再停服务，避免关闭后又被兜底拉起
+            new Thread(() -> {
+                CaptureController.setBallWatchdog(getApplicationContext(), false);
+                handler.post(this::stopSelf);
+            }, "ball-watchdog-off").start();
         });
 
         int menuW = dp(168);

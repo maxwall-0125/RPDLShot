@@ -49,5 +49,17 @@ interface ICapture {
     int startDualMirror(int width, int height, int fps, int bitrate, int mirrorDisplayId, String displayName) = 13;
     int stopDualMirror() = 14;
     ParcelFileDescriptor openDualMirrorFile() = 15;
+
+    // code-20261225-01：系统内录验证——双屏镜像录制期间 shell 侧 REMOTE_SUBMIX 采集的 PCM 文件
+    // （48kHz 立体声 16-bit 裸 PCM）。无音频文件/采集失败时返回 null。
+    ParcelFileDescriptor openDualMirrorAudioFile() = 16;
+    // 视频第一帧墙钟时间（elapsedRealtime），用于与音频起点对齐；未知返回 0。
+    long getDualMirrorFirstFrameWallMs() = 17;
+    // 内录音频起点墙钟时间（elapsedRealtime）；未启动返回 0。
+    long getDualMirrorAudioStartWallMs() = 18;
+
+    // code-20261225-11：悬浮球常驻看门狗。开启后由常驻的 shell 侧进程在应用被系统回收/划掉后
+    // 自动 am start-foreground-service 拉起 FloatingBallService（需该服务 exported）。
+    void setBallWatchdog(boolean enabled) = 19;
 }
 

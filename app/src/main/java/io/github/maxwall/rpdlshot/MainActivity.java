@@ -10,14 +10,19 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.shapes.OvalShape;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.ShapeDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -31,11 +36,13 @@ import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.SuperscriptSpan;
 import android.view.Gravity;
+import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.CompoundButton;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -52,8 +59,8 @@ import java.io.File;
 import rikka.shizuku.Shizuku;
 
 /**
- * 主界面：Shizuku 授权状态、截图模式、带壳合成开关、悬浮球开关、提示音、一键截图、磁贴引导。
- * 布局：浅色卡片分组，上方可滚动设置区 + 底部固定的“立即截图”按钮，保证主操作始终可见。
+ * 主界面：Shizuku 授权状态、截图模式、带壳合成开关、提示音、磁贴引导。
+ * 布局：浅色卡片分组；悬浮球由前台服务独立保活，本界面只负责首次引导与重新开启入口。
  * 桌面长按图标快捷方式 rpdl://capture 可直接触发截图（含应用已在前台的 onNewIntent 情况）。
  */
 public class MainActivity extends Activity {
@@ -80,6 +87,9 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView statusView;
     private TextView titleView;
+    private int titleRColor = TEXT_TITLE;
+    private boolean ballGuideShowing = false;
+    private Runnable activeHintHide;
     private boolean pendingRecordBall = false;
     /** 主界面是否可见：录屏结束若界面不可见则走通知，避免通知与 Toast 重复打扰。 */
     private static volatile boolean uiVisible = false;
@@ -218,13 +228,15 @@ public class MainActivity extends Activity {
             }
         };
         refreshStatus();
-        syncBallSwitch();
         syncFrameSwitch();
         syncModeGroup();
         syncFrameOnlySwitch();
         // 悬浮球菜单等外部途径改过模式时，实时同步本界面单选框
         FloatingBallService.modeChangedListener = this::syncModeGroup;
+        FloatingBallService.ballStateListener = this::syncBallFooter;
         ensureBallService();
+        syncBallFooter();
+        maybeShowBallGuide();
         consumePendingCapture();
         maybeAutoCheckUpdate();
     }
@@ -237,6 +249,7 @@ public class MainActivity extends Activity {
         RecordBallService.moveBackAction = null;
         // 界面不可见时不接收模式变化回调，避免持有 Activity
         FloatingBallService.modeChangedListener = null;
+        FloatingBallService.ballStateListener = null;
     }
 
     /**
@@ -315,7 +328,13 @@ public class MainActivity extends Activity {
         if (titleView == null) {
             return;
         }
-        SpannableStringBuilder sb = new SpannableStringBuilder(getString(R.string.app_name));
+        String appName = getString(R.string.app_name);
+        SpannableStringBuilder sb = new SpannableStringBuilder(appName);
+        // code-20261225-17：用标题首字母「R」的颜色表示 Shizuku 状态
+        if (!appName.isEmpty()) {
+            sb.setSpan(new ForegroundColorSpan(titleRColor), 0, 1,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         if (RecordBallService.isShowing()) {
             int s = sb.length();
             sb.append("+");
@@ -384,34 +403,35 @@ public class MainActivity extends Activity {
         header.addView(statusRow);
         root.addView(header);
 
-        // ---------- 双栏主体 ----------
+        // ---------- 双栏主体：2 张主卡（左：截图模式 + 输出选项；右：外壳颜色 + 悬浮与提示） ----------
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.HORIZONTAL);
-        body.setPadding(pad, dp(2), pad, dp(2));
+        body.setPadding(pad, dp(4), pad, dp(6));
 
         LinearLayout leftCol = new LinearLayout(this);
         leftCol.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-        colLp.rightMargin = dp(5);
+        colLp.rightMargin = dp(6);
         leftCol.setLayoutParams(colLp);
 
         LinearLayout rightCol = new LinearLayout(this);
         rightCol.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams rightColLp = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-        rightColLp.leftMargin = dp(5);
+        rightColLp.leftMargin = dp(6);
         rightCol.setLayoutParams(rightColLp);
 
         root.addView(body, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // ---------- 卡片：截图模式（横向三列） ----------
-        LinearLayout modeCard = newCard();
-        modeCard.addView(cardLabel(R.string.mode_label));
+        // ---------- 左主卡：截图模式 + 输出选项 ----------
+        LinearLayout leftCard = newCard();
+        leftCard.setPadding(dp(18), dp(12), dp(18), dp(12));
+        leftCard.addView(cardLabel(R.string.mode_label));
         modeRow = new RadioGroup(this);
         modeRow.setOrientation(RadioGroup.HORIZONTAL);
-        modeRow.setGravity(Gravity.CENTER_VERTICAL);
+        modeRow.setGravity(Gravity.CENTER);
         // 20261223-16：图标与外壳颜色缩略图大小相当（60×74dp），两者中心点对齐
         int iconSize = dp(62);
         Drawable[] modeIcons = {
@@ -443,15 +463,12 @@ public class MainActivity extends Activity {
             syncFrameOnlySwitch();
             updateModeCards();
         });
-        modeCard.addView(modeRow, new LinearLayout.LayoutParams(
+        leftCard.addView(modeRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        LinearLayout.LayoutParams modeLp = colCardLp();
-        // 20261223-11：按高度做上宽下窄阶梯——上排更高
-        modeLp.weight = 1.28f;
-        leftCol.addView(modeCard, modeLp);
 
-        // ---------- 卡片：带壳合成 ----------
-        LinearLayout frameCard = newCard();
+        // 卡内细分隔线：截图模式 / 输出选项
+        leftCard.addView(divider());
+
         frameSwitch = newSwitch(R.string.frame_switch_main, R.string.frame_switch_sub);
         frameSwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
                 .getBoolean(CaptureController.KEY_FRAME, true));
@@ -463,9 +480,7 @@ public class MainActivity extends Activity {
             // 「上下双屏」图标外框随带壳开关实线/虚线切换
             updateModeCards();
         });
-        frameCard.addView(iconOptionRow(R.drawable.ic_opt_frame, frameSwitch));
-
-        frameCard.addView(divider());
+        leftCard.addView(iconOptionRow(R.drawable.ic_opt_frame, frameSwitch));
 
         frameOnlySwitch = newSwitch(R.string.frame_only_switch_main, R.string.frame_only_switch_sub);
         frameOnlySwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
@@ -475,11 +490,12 @@ public class MainActivity extends Activity {
                     .edit().putBoolean(CaptureController.KEY_FRAME_ONLY, on).apply();
             tintSwitch(frameOnlySwitch, on);
         });
-        frameCard.addView(iconOptionRow(R.drawable.ic_opt_only_image, frameOnlySwitch));
-        leftCol.addView(frameCard, colCardLp());
+        leftCard.addView(iconOptionRow(R.drawable.ic_opt_only_image, frameOnlySwitch));
+        leftCol.addView(leftCard, colCardLp());
 
-        // ---------- 卡片：外壳颜色 ----------
-        LinearLayout colorCard = newCard();
+        // ---------- 右主卡：外壳颜色 + 悬浮与提示 ----------
+        LinearLayout rightCard = newCard();
+        rightCard.setPadding(dp(18), dp(12), dp(18), dp(12));
         // 标题行：“外壳颜色” + 点击未上线颜色时在其后出现的“待上线”
         LinearLayout colorLabelRow = new LinearLayout(this);
         colorLabelRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -492,10 +508,10 @@ public class MainActivity extends Activity {
         colorSoonView.setPadding(dp(4), 0, 0, dp(5));
         colorSoonView.setVisibility(View.GONE);
         colorLabelRow.addView(colorSoonView);
-        colorCard.addView(colorLabelRow);
+        rightCard.addView(colorLabelRow);
         colorGroup = new RadioGroup(this);
         colorGroup.setOrientation(RadioGroup.HORIZONTAL);
-        colorGroup.setGravity(Gravity.CENTER_VERTICAL);
+        colorGroup.setGravity(Gravity.CENTER);
         String[] colorNames = getResources().getStringArray(R.array.colors);
         int currentColor = CaptureController.getColor(this);
         activeColor = currentColor;
@@ -549,26 +565,20 @@ public class MainActivity extends Activity {
                     .edit().putInt(CaptureController.KEY_COLOR, id).apply();
             updateColorCards();
         });
-        colorCard.addView(colorGroup, new LinearLayout.LayoutParams(
+        rightCard.addView(colorGroup, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        LinearLayout.LayoutParams colorLp = colCardLp();
-        colorLp.weight = 1.28f;
-        rightCol.addView(colorCard, colorLp);
 
-        // ---------- 卡片：偏好 ----------
-        LinearLayout prefCard = newCard();
+        // 卡内细分隔线：外壳颜色 / 悬浮与提示
+        rightCard.addView(divider());
+
+        // code-20261225-13：恢复「游戏内悬浮球」开关，右卡底部与左卡一样为两行，分隔线自然对齐
         ballSwitch = newSwitch(R.string.ball_switch_main, R.string.ball_switch_sub);
-        // 先按当前状态初始化再挂监听：避免 onResume 的 syncBallSwitch 程序化 setChecked
-        // 触发 onBallToggle，导致冷启动（桌面快捷方式/深链截图）时误弹“悬浮球已开启”Toast 被截入。
-        boolean ballEnabledInit = getSharedPreferences(CaptureController.PREFS, 0)
-                .getBoolean(CaptureController.KEY_BALL, false);
-        ballSwitch.setChecked(ballEnabledInit && Settings.canDrawOverlays(this));
-        ballSwitch.setOnCheckedChangeListener(this::onBallToggle);
-        prefCard.addView(iconOptionRow(R.drawable.ic_opt_ball, ballSwitch));
+        ballSwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
+                .getBoolean(CaptureController.KEY_BALL, true));
+        ballSwitch.setOnCheckedChangeListener((b, on) -> onBallSwitchChanged(on));
+        rightCard.addView(iconOptionRow(R.drawable.ic_opt_ball, ballSwitch));
 
-        prefCard.addView(divider());
-
-        soundSwitch = newSwitch(R.string.sound_switch_main);
+        soundSwitch = newSwitch(R.string.sound_switch_main, R.string.sound_switch_sub);
         soundSwitch.setChecked(getSharedPreferences(CaptureController.PREFS, 0)
                 .getBoolean(CaptureController.KEY_SOUND, true));
         soundSwitch.setOnCheckedChangeListener((b, on) -> {
@@ -576,116 +586,59 @@ public class MainActivity extends Activity {
                     .edit().putBoolean(CaptureController.KEY_SOUND, on).apply();
             tintSwitch(soundSwitch, on);
         });
-        prefCard.addView(iconOptionRow(R.drawable.ic_opt_sound, soundSwitch));
-        rightCol.addView(prefCard, colCardLp());
+        rightCard.addView(iconOptionRow(R.drawable.ic_opt_sound, soundSwitch));
+        rightCol.addView(rightCard, colCardLp());
 
-        // ---------- 底部通栏：更新 + 说明 并排 ----------
-        LinearLayout strip = new LinearLayout(this);
-        strip.setOrientation(LinearLayout.HORIZONTAL);
-        strip.setPadding(pad, dp(2), pad, dp(2));
+        // ---------- 透明页脚：两个说明图标并排 + 版本（说明文字默认隐藏，点图标短暂出现） ----------
+        LinearLayout footerBar = new LinearLayout(this);
+        footerBar.setOrientation(LinearLayout.HORIZONTAL);
+        footerBar.setGravity(Gravity.CENTER_VERTICAL);
+        // code-20261225-16：收窄底部页脚高度，减少空白
+        footerBar.setMinimumHeight(dp(32));
+        footerBar.setPadding(dp(18), 0, dp(18), dp(2));
 
-        // 更新卡：版本号即更新入口（单击检查更新，长按切换自动检查更新）
-        LinearLayout updCard = newCard();
-        updCard.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout updRow = new LinearLayout(this);
-        updRow.setOrientation(LinearLayout.HORIZONTAL);
-        updRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout footerInfo = new LinearLayout(this);
+        footerInfo.setOrientation(LinearLayout.HORIZONTAL);
+        footerInfo.setGravity(Gravity.CENTER_VERTICAL);
 
-        // 20261224-18：「当前版本」前同样加灰色小图标，左边缘与上方选项图标纵向对齐
-        ImageView versionIcon = new ImageView(this);
-        versionIcon.setImageResource(R.drawable.ic_opt_version);
-        versionIcon.setColorFilter(TEXT_HINT);
-        versionIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        updRow.addView(versionIcon, new LinearLayout.LayoutParams(dp(19), dp(19)));
-
-        TextView versionView = new TextView(this);
-        versionView.setTextSize(14);
-        // 20261224-21：「版本」二字恢复灰色，仅版本号用青绿色提示可点击检查更新
-        versionView.setTextColor(TEXT_SUB);
-        versionView.setSingleLine(true);
-        String versionLabel = getString(R.string.update_version_label,
-                BuildConfig.VERSION_NAME);
-        String versionText = BuildConfig.VERSION_NAME;
-        int versionStart = versionLabel.indexOf(versionText);
-        if (versionStart >= 0) {
-            SpannableStringBuilder versionSpan = new SpannableStringBuilder(versionLabel);
-            versionSpan.setSpan(new ForegroundColorSpan(TEXT_SUB), 0, versionStart,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            versionSpan.setSpan(new ForegroundColorSpan(ACCENT), versionStart, versionLabel.length(),
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            versionView.setText(versionSpan);
-        } else {
-            versionView.setText(versionLabel);
-        }
-        // 20261224-19：去掉「检查更新」「自动检查」两个独立入口；
-        // 单击版本号检查更新，长按版本号切换自动检查更新
-        versionView.setGravity(Gravity.CENTER_VERTICAL);
-        versionView.setMinHeight(dp(42));
-        versionView.setClickable(true);
-        versionView.setOnClickListener(v -> checkForUpdate(true));
-        versionView.setOnLongClickListener(v -> {
-            boolean auto = !getSharedPreferences(CaptureController.PREFS, 0)
-                    .getBoolean(CaptureController.KEY_AUTO_UPDATE, true);
-            getSharedPreferences(CaptureController.PREFS, 0)
-                    .edit().putBoolean(CaptureController.KEY_AUTO_UPDATE, auto).apply();
-            Toast.makeText(MainActivity.this,
-                    auto ? R.string.update_auto_on : R.string.update_auto_off,
-                    Toast.LENGTH_SHORT).show();
-            return true;
-        });
-        versionView.setContentDescription(getString(R.string.update_version_a11y,
-                BuildConfig.VERSION_NAME));
-        LinearLayout.LayoutParams verLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        verLp.leftMargin = dp(10);
-        updRow.addView(versionView, verLp);
-        updCard.addView(updRow);
-
-        // 说明卡：小图标 + 简短步骤 + 可点击复制的路径胶囊
-        LinearLayout infoCard = newCard();
-        infoCard.setGravity(Gravity.CENTER_VERTICAL);
-
-        LinearLayout tileRow = new LinearLayout(this);
-        tileRow.setOrientation(LinearLayout.HORIZONTAL);
-        tileRow.setGravity(Gravity.CENTER_VERTICAL);
-        // 20261224-16：说明卡小图标与上方选项小图标左边缘、尺寸对齐（卡片内边距 16dp 起，不再额外右缩进）
-        tileRow.setPadding(0, dp(2), dp(2), dp(2));
         ImageView tileIcon = new ImageView(this);
         tileIcon.setImageResource(R.drawable.ic_hint_tile);
-        // 20261224-21：下拉通知栏图标改为灰色，与副文案一致
-        tileIcon.setColorFilter(TEXT_HINT);
-        tileRow.addView(tileIcon, new LinearLayout.LayoutParams(dp(19), dp(19)));
+        styleClickableHintIcon(tileIcon);
+        tileIcon.setContentDescription(getString(R.string.hint_tile_short));
+        footerInfo.addView(tileIcon, new LinearLayout.LayoutParams(dp(19), dp(19)));
+
+        ImageView pathIcon = new ImageView(this);
+        pathIcon.setImageResource(R.drawable.ic_hint_path);
+        styleClickableHintIcon(pathIcon);
+        pathIcon.setContentDescription(getString(R.string.hint_save_to));
+        LinearLayout.LayoutParams pathIconLp = new LinearLayout.LayoutParams(dp(19), dp(19));
+        pathIconLp.leftMargin = dp(14);
+        footerInfo.addView(pathIcon, pathIconLp);
+
+        FrameLayout hintSlot = new FrameLayout(this);
+
         TextView tileText = new TextView(this);
         tileText.setText(R.string.hint_tile_short);
         tileText.setTextSize(13);
         tileText.setTextColor(TEXT_BODY);
         tileText.setSingleLine(true);
-        LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tileLp.leftMargin = dp(8);
-        tileRow.addView(tileText, tileLp);
-        infoCard.addView(tileRow);
+        tileText.setGravity(Gravity.CENTER_VERTICAL);
+        tileText.setVisibility(View.GONE);
+        hintSlot.addView(tileText, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL));
 
-        LinearLayout pathRow = new LinearLayout(this);
-        pathRow.setOrientation(LinearLayout.HORIZONTAL);
-        pathRow.setGravity(Gravity.CENTER_VERTICAL);
-        pathRow.setPadding(0, dp(3), dp(2), dp(2));
-        ImageView pathIcon = new ImageView(this);
-        pathIcon.setImageResource(R.drawable.ic_hint_path);
-        // 20261224-21：保存到文件夹图标改为灰色，与副文案一致
-        pathIcon.setColorFilter(TEXT_HINT);
-        pathRow.addView(pathIcon, new LinearLayout.LayoutParams(dp(19), dp(19)));
+        LinearLayout pathGroup = new LinearLayout(this);
+        pathGroup.setOrientation(LinearLayout.HORIZONTAL);
+        pathGroup.setGravity(Gravity.CENTER_VERTICAL);
+        pathGroup.setVisibility(View.GONE);
         TextView saveLabel = new TextView(this);
         saveLabel.setText(R.string.hint_save_to);
         saveLabel.setTextSize(13);
         saveLabel.setTextColor(TEXT_SUB);
-        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
+        pathGroup.addView(saveLabel, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        saveLp.leftMargin = dp(8);
-        pathRow.addView(saveLabel, saveLp);
-
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         TextView pathChip = new TextView(this);
         pathChip.setText("Pictures/RPDLShot");
         pathChip.setTextSize(12);
@@ -706,43 +659,84 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         pathLp.leftMargin = dp(8);
-        pathRow.addView(pathChip, pathLp);
-        infoCard.addView(pathRow);
-        strip.addView(infoCard, new LinearLayout.LayoutParams(
-                0, dp(80), 1f));
+        pathGroup.addView(pathChip, pathLp);
+        hintSlot.addView(pathGroup, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL));
 
-        // 更新卡（右）：与说明卡等高
+        final Runnable hideFooterHint = () -> {
+            tileText.setVisibility(View.GONE);
+            pathGroup.setVisibility(View.GONE);
+        };
+        tileIcon.setOnClickListener(v -> showTransientHint(
+                () -> {
+                    pathGroup.setVisibility(View.GONE);
+                    tileText.setVisibility(View.VISIBLE);
+                }, hideFooterHint, 3000));
+        pathIcon.setOnClickListener(v -> showTransientHint(
+                () -> {
+                    tileText.setVisibility(View.GONE);
+                    pathGroup.setVisibility(View.VISIBLE);
+                }, hideFooterHint, 3000));
+
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        hintLp.leftMargin = dp(12);
+        footerInfo.addView(hintSlot, hintLp);
+        footerBar.addView(footerInfo, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 版本入口：单击检查更新，长按切换自动检查更新
+        LinearLayout updRow = new LinearLayout(this);
+        updRow.setOrientation(LinearLayout.HORIZONTAL);
+        updRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView versionView = new TextView(this);
+        versionView.setTextSize(14);
+        versionView.setTextColor(TEXT_SUB);
+        versionView.setSingleLine(true);
+        String versionLabel = getString(R.string.update_version_label,
+                BuildConfig.VERSION_NAME);
+        String versionText = BuildConfig.VERSION_NAME;
+        int versionStart = versionLabel.indexOf(versionText);
+        if (versionStart >= 0) {
+            SpannableStringBuilder versionSpan = new SpannableStringBuilder(versionLabel);
+            versionSpan.setSpan(new ForegroundColorSpan(TEXT_SUB), 0, versionStart,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            versionSpan.setSpan(new ForegroundColorSpan(ACCENT), versionStart, versionLabel.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            versionView.setText(versionSpan);
+        } else {
+            versionView.setText(versionLabel);
+        }
+        versionView.setGravity(Gravity.CENTER_VERTICAL);
+        versionView.setMinHeight(dp(32));
+        versionView.setClickable(true);
+        versionView.setOnClickListener(v -> checkForUpdate(true));
+        versionView.setOnLongClickListener(v -> {
+            boolean auto = !getSharedPreferences(CaptureController.PREFS, 0)
+                    .getBoolean(CaptureController.KEY_AUTO_UPDATE, true);
+            getSharedPreferences(CaptureController.PREFS, 0)
+                    .edit().putBoolean(CaptureController.KEY_AUTO_UPDATE, auto).apply();
+            Toast.makeText(MainActivity.this,
+                    auto ? R.string.update_auto_on : R.string.update_auto_off,
+                    Toast.LENGTH_SHORT).show();
+            return true;
+        });
+        versionView.setContentDescription(getString(R.string.update_version_a11y,
+                BuildConfig.VERSION_NAME));
+        LinearLayout.LayoutParams verLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        updRow.addView(versionView, verLp);
         LinearLayout.LayoutParams updLp = new LinearLayout.LayoutParams(
-                0, dp(80), 1f);
-        updLp.leftMargin = dp(10);
-        strip.addView(updCard, updLp);
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        updLp.leftMargin = dp(12);
+        footerBar.addView(updRow, updLp);
 
         body.addView(leftCol);
         body.addView(rightCol);
-        root.addView(strip, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        // ---------- 底部固定：立即截图 ----------
-        Button captureBtn = new Button(this);
-        captureBtn.setText(R.string.capture_now);
-        captureBtn.setTextSize(20);
-        captureBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        captureBtn.setTag("skip_body_font");
-        captureBtn.setTextColor(Color.WHITE);
-        GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setColor(ACCENT_DARK);
-        btnBg.setCornerRadius(dp(16));
-        captureBtn.setBackground(btnBg);
-        captureBtn.setOnClickListener(v -> doCapture());
-
-        LinearLayout bottomBar = new LinearLayout(this);
-        bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setPadding(pad, dp(6), pad, dp(12));
-        bottomBar.setBackgroundColor(BG_ROOT);
-        bottomBar.addView(captureBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
-        root.addView(bottomBar, new LinearLayout.LayoutParams(
+        root.addView(footerBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -753,6 +747,7 @@ public class MainActivity extends Activity {
         tintSwitch(soundSwitch, soundSwitch.isChecked());
         updateModeCards();
         updateColorCards();
+        syncBallFooter();
 
         applyBodyTypeface(root);
         // code-20261223-32：让根布局延伸到屏幕底部、忽略底部导航栏 inset，恢复 v1.7.1 的“立即截图”位置；
@@ -844,19 +839,11 @@ public class MainActivity extends Activity {
         Switch sw = new Switch(this);
         sw.setTextSize(15);
         sw.setTextColor(TEXT_BODY);
-        String main = getString(mainRes);
-        if (subRes != 0) {
-            SpannableStringBuilder sb = new SpannableStringBuilder(main);
-            sb.append("\n");
-            int start = sb.length();
-            sb.append(getString(subRes));
-            int end = sb.length();
-            sb.setSpan(new AbsoluteSizeSpan(12, true), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            sb.setSpan(new ForegroundColorSpan(TEXT_HINT), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            sw.setText(sb);
-        } else {
-            sw.setText(main);
-        }
+        CharSequence main = getString(mainRes);
+        CharSequence sub = subRes != 0 ? getString(subRes) : null;
+        // code-20261225-15：副文案默认隐藏，点左侧小图标时短暂显示；主/副文案挂在 tag 上供恢复
+        sw.setTag(new CharSequence[]{main, sub});
+        applySwitchText(sw, main, sub, false);
         sw.setPadding(0, 0, 0, 0);
         sw.setMinimumHeight(0);
         sw.setMinHeight(0);
@@ -864,6 +851,59 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
         sw.setLayoutParams(lp);
         return sw;
+    }
+
+    /** code-20261225-15：按需显示/隐藏开关副文案（主文案 15sp，副文案 12sp 提示灰）。 */
+    private void applySwitchText(Switch sw, CharSequence main, CharSequence sub, boolean showSub) {
+        if (sw == null || main == null) {
+            return;
+        }
+        if (!showSub || sub == null || sub.length() == 0) {
+            sw.setText(main);
+            return;
+        }
+        SpannableStringBuilder sb = new SpannableStringBuilder(main);
+        // code-20261225-16：副文案显示在主文案后面（同一行）
+        sb.append("  ");
+        int start = sb.length();
+        sb.append(sub);
+        int end = sb.length();
+        sb.setSpan(new AbsoluteSizeSpan(12, true), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(new ForegroundColorSpan(TEXT_HINT), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sw.setText(sb);
+    }
+
+    /** code-20261225-17：可点击小图标：默认灰色，按下瞬间变青绿并伴随淡淡圆形 ripple。 */
+    private void styleClickableHintIcon(ImageView icon) {
+        icon.setImageTintList(new ColorStateList(
+                new int[][]{{android.R.attr.state_pressed}, {}},
+                new int[]{ACCENT, TEXT_HINT}));
+        ShapeDrawable mask = new ShapeDrawable(new OvalShape());
+        mask.getPaint().setColor(Color.WHITE);
+        icon.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(0x331F9E8C), null, mask));
+        icon.setClickable(true);
+        icon.setFocusable(true);
+    }
+
+    /** code-20261225-15：同一时间只保留一个短暂提示；再次点击其它图标会先收起上一个。 */
+    private void showTransientHint(Runnable show, Runnable hide, long durationMs) {
+        Runnable prev = activeHintHide;
+        activeHintHide = null;
+        if (prev != null) {
+            handler.removeCallbacks(prev);
+            prev.run();
+        }
+        show.run();
+        final Runnable[] holder = new Runnable[1];
+        holder[0] = () -> {
+            hide.run();
+            if (activeHintHide == holder[0]) {
+                activeHintHide = null;
+            }
+        };
+        activeHintHide = holder[0];
+        handler.postDelayed(holder[0], durationMs);
     }
 
     /**
@@ -891,6 +931,30 @@ public class MainActivity extends Activity {
         icon.setColorFilter(TEXT_HINT);
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(icon, new LinearLayout.LayoutParams(dp(iconDp), dp(iconDp)));
+        // code-20261225-15：点小图标短暂显示对应选项副文案（3 秒后自动收起）
+        Object optionTag = option.getTag();
+        if (option instanceof Switch && optionTag instanceof CharSequence[]) {
+            final Switch sw = (Switch) option;
+            final CharSequence[] texts = (CharSequence[]) optionTag;
+            // code-20261225-17：可点击小图标改为按压变色 + 圆形 ripple 反馈
+            icon.clearColorFilter();
+            styleClickableHintIcon(icon);
+            icon.setOnClickListener(v -> showTransientHint(
+                    () -> applySwitchText(sw, texts[0], texts[1], true),
+                    () -> applySwitchText(sw, texts[0], texts[1], false),
+                    3000));
+            // 扩大点击热区但保持图标视觉位置不变（不挤压文字左对齐）
+            row.post(() -> {
+                Rect r = new Rect();
+                icon.getHitRect(r);
+                int growV = Math.max(0, (row.getHeight() - r.height()) / 2);
+                r.left -= dp(6);
+                r.right += dp(6);
+                r.top -= growV;
+                r.bottom += growV;
+                row.setTouchDelegate(new TouchDelegate(r, icon));
+            });
+        }
         LinearLayout.LayoutParams optLp = matchWidth
                 ? new LinearLayout.LayoutParams(0, dp(42), 1f)
                 : new LinearLayout.LayoutParams(
@@ -997,23 +1061,29 @@ public class MainActivity extends Activity {
         boolean running = Shizuku.pingBinder();
         boolean granted = running && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
         if (!running) {
+            // code-20261225-17：状态由标题「R」字母颜色表示；未就绪时仍保留状态文字与操作入口
+            titleRColor = STATE_OFF;
+            statusView.setVisibility(View.VISIBLE);
             statusView.setText(R.string.status_off);
             statusView.setTextColor(STATE_OFF);
             shizukuBtn.setText(R.string.shizuku_start);
             shizukuBtn.setVisibility(View.VISIBLE);
         } else if (!granted) {
+            titleRColor = STATE_NO_PERM;
+            statusView.setVisibility(View.VISIBLE);
             statusView.setText(R.string.status_no_perm);
             statusView.setTextColor(STATE_NO_PERM);
             shizukuBtn.setText(R.string.shizuku_grant);
             shizukuBtn.setVisibility(View.VISIBLE);
         } else {
-            statusView.setText(R.string.status_ready);
-            // 20261224-22：就绪态改为灰色；未运行（STATE_OFF）与未授权（STATE_NO_PERM）颜色保持不变
-            statusView.setTextColor(TEXT_HINT);
+            // 就绪：R 变青绿色，右上角不再显示状态文字和按钮
+            titleRColor = ACCENT;
+            statusView.setVisibility(View.GONE);
             shizukuBtn.setVisibility(View.GONE);
             // 授权就绪即后台预热截图服务，避免首次按下截图时才冷启动进程
             CaptureController.warmUp(this);
         }
+        syncRecordTitle();
     }
 
     private void onShizukuButton() {
@@ -1032,13 +1102,78 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void syncBallSwitch() {
+    /** code-20261225-08：只有悬浮球被关闭或缺少悬浮窗权限时，页脚才显示小型「开启悬浮球」入口。 */
+    private void syncBallFooter() {
         boolean overlay = Settings.canDrawOverlays(this);
         boolean enabled = getSharedPreferences(CaptureController.PREFS, 0)
-                .getBoolean(CaptureController.KEY_BALL, false);
-        if (ballSwitch != null) {
-            ballSwitch.setChecked(enabled && overlay);
-            tintSwitch(ballSwitch, ballSwitch.isChecked());
+                .getBoolean(CaptureController.KEY_BALL, true);
+        syncBallSwitch(enabled);
+    }
+
+    /** code-20261225-13：悬浮球开关与 KEY_BALL 双向同步（长按菜单关闭 / 页脚重新开启时同步 UI）。 */
+    private void syncBallSwitch(boolean enabled) {
+        if (ballSwitch == null || ballSwitch.isChecked() == enabled) {
+            return;
+        }
+        ballSwitch.setOnCheckedChangeListener(null);
+        ballSwitch.setChecked(enabled);
+        tintSwitch(ballSwitch, enabled);
+        ballSwitch.setOnCheckedChangeListener((b, on) -> onBallSwitchChanged(on));
+    }
+
+    /** code-20261225-13：恢复「游戏内悬浮球」开关：开则拉起前台服务，关则先停看门狗再停服务。 */
+    private void onBallSwitchChanged(boolean on) {
+        getSharedPreferences(CaptureController.PREFS, 0)
+                .edit().putBoolean(CaptureController.KEY_BALL, on).apply();
+        tintSwitch(ballSwitch, on);
+        if (on) {
+            if (!Settings.canDrawOverlays(this)) {
+                openOverlaySettings();
+            } else {
+                ensureBallService();
+            }
+        } else {
+            new Thread(() -> CaptureController.setBallWatchdog(
+                    getApplicationContext(), false), "ball-watchdog-off").start();
+            stopService(new Intent(MainActivity.this, FloatingBallService.class));
+        }
+        syncBallFooter();
+    }
+
+    /** 首次进入且未授权悬浮窗时引导一次；选「稍后」也记录，不再重复打扰。 */
+    private void maybeShowBallGuide() {
+        if (ballGuideShowing || Settings.canDrawOverlays(this)) {
+            return;
+        }
+        SharedPreferences sp = getSharedPreferences(CaptureController.PREFS, 0);
+        if (sp.getBoolean(CaptureController.KEY_BALL_GUIDE_DONE, false)
+                || !sp.getBoolean(CaptureController.KEY_BALL, true)) {
+            return;
+        }
+        ballGuideShowing = true;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ball_guide_title)
+                .setMessage(R.string.ball_guide_msg)
+                .setPositiveButton(R.string.ball_guide_open, (d, w) -> {
+                    sp.edit().putBoolean(CaptureController.KEY_BALL_GUIDE_DONE, true)
+                            .putBoolean(CaptureController.KEY_BALL, true).apply();
+                    openOverlaySettings();
+                })
+                .setNegativeButton(R.string.ball_guide_later, (d, w) ->
+                        sp.edit().putBoolean(CaptureController.KEY_BALL_GUIDE_DONE, true).apply())
+                .setOnDismissListener(d -> {
+                    ballGuideShowing = false;
+                    syncBallFooter();
+                })
+                .show();
+    }
+
+    private void openOverlaySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            Toast.makeText(this, R.string.overlay_manual, Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1182,8 +1317,9 @@ public class MainActivity extends Activity {
      * onStartCommand（幂等，不会重复 addView）。
      */
     private void ensureBallService() {
+        // code-20261225-08：默认开启；仅当用户在长按菜单主动关闭悬浮球（KEY_BALL=false）时不自动拉起。
         boolean enabled = getSharedPreferences(CaptureController.PREFS, 0)
-                .getBoolean(CaptureController.KEY_BALL, false);
+                .getBoolean(CaptureController.KEY_BALL, true);
         if (!enabled || !Settings.canDrawOverlays(this)) {
             return;
         }
@@ -1195,35 +1331,7 @@ public class MainActivity extends Activity {
                 startService(svc);
             }
         } catch (Exception ignored) {
-            // 个别 ROM 限制后台启动前台服务；用户可在主界面手动拨一次开关
-        }
-    }
-
-    private void onBallToggle(CompoundButton button, boolean on) {
-        tintSwitch(ballSwitch, on);
-        if (on) {
-            if (!Settings.canDrawOverlays(this)) {
-                // 先去授予悬浮窗权限，回来后 onResume 再同步
-                Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + getPackageName()));
-                try {
-                    startActivity(intent);
-                } catch (Exception e) {
-                    Toast.makeText(this, R.string.overlay_manual, Toast.LENGTH_LONG).show();
-                }
-                button.setChecked(false);
-                return;
-            }
-            getSharedPreferences(CaptureController.PREFS, 0)
-                    .edit().putBoolean(CaptureController.KEY_BALL, true).apply();
-            Intent svc = new Intent(this, FloatingBallService.class);
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
-            else startService(svc);
-            Toast.makeText(this, R.string.ball_on_tip, Toast.LENGTH_SHORT).show();
-        } else {
-            getSharedPreferences(CaptureController.PREFS, 0)
-                    .edit().putBoolean(CaptureController.KEY_BALL, false).apply();
-            stopService(new Intent(this, FloatingBallService.class));
+            // 个别 ROM 限制后台启动前台服务；页脚仍保留「开启悬浮球」可手动重试
         }
     }
 

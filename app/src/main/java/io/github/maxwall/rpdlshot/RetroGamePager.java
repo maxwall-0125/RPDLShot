@@ -2,6 +2,8 @@ package io.github.maxwall.rpdlshot;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.os.Build;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -41,8 +43,18 @@ public class RetroGamePager extends ViewGroup {
     // code-20261225-77：循环翻页时临时把目标页摆到当前页相邻位置（+1 = 第1页挪到第4页右侧，-1 = 第4页挪到第1页左侧）
     private int wrapShift = 0;
     private boolean stickJumpLatched = false;
+    // code-20261226-08：摇杆向下（下蹲/速降）锁存
+    private boolean stickDuckLatched = false;
     private ValueAnimator animator;
     private Runnable onCustomClickListener;
+
+    // code-20261226-04：首次进入游戏区淡入「左右滑动切换游戏」提示，随后自动淡出（每个 pager 实例仅一次）
+    private final Paint hintBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hintTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final String swipeHint;
+    private float hintAlpha = 0f;
+    private boolean hintShown = false;
+    private ValueAnimator hintAnimator;
 
     public RetroGamePager(Context context) {
         super(context);
@@ -69,6 +81,15 @@ public class RetroGamePager extends ViewGroup {
         mario.setActive(false);
         breakout.setActive(false);
         snake.setActive(false);
+
+        // code-20261226-04：首滑提示画笔（半透明白胶囊 + 灰字）
+        swipeHint = context.getString(R.string.game_swipe_hint);
+        hintBgPaint.setStyle(Paint.Style.FILL);
+        hintBgPaint.setColor(0xE6FFFFFF);
+        hintTextPaint.setColor(0xFF566272);
+        hintTextPaint.setTextSize(dp(11));
+        hintTextPaint.setTextAlign(Paint.Align.CENTER);
+        hintTextPaint.setFakeBoldText(true);
     }
 
     private float dp(float v) {
@@ -79,6 +100,72 @@ public class RetroGamePager extends ViewGroup {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         requestFocus();
+        // code-20261226-04：首次进入游戏区展示一次滑动提示
+        postDelayed(this::showSwipeHintOnce, 450);
+    }
+
+    /** code-20261226-04：淡入 → 停留 → 淡出「左右滑动切换游戏」，每个 pager 实例只播放一次。 */
+    private void showSwipeHintOnce() {
+        if (hintShown || getWidth() <= 0) {
+            return;
+        }
+        hintShown = true;
+        if (hintAnimator != null) {
+            hintAnimator.cancel();
+        }
+        // 0→1（淡入 280ms）→ 保持到 1600ms → 1→0（淡出 600ms），总时长 2200ms
+        hintAnimator = ValueAnimator.ofFloat(0f, 1f);
+        hintAnimator.setDuration(2200);
+        hintAnimator.setInterpolator(new android.view.animation.LinearInterpolator());
+        hintAnimator.addUpdateListener(a -> {
+            float t = (float) a.getAnimatedValue();
+            float alpha;
+            if (t < 0.127f) {            // 前 280ms 淡入
+                alpha = t / 0.127f;
+            } else if (t < 0.727f) {       // 中间保持
+                alpha = 1f;
+            } else {                       // 后 600ms 淡出
+                alpha = 1f - (t - 0.727f) / 0.273f;
+            }
+            hintAlpha = Math.max(0f, Math.min(1f, alpha));
+            invalidate();
+        });
+        hintAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                hintAlpha = 0f;
+                invalidate();
+            }
+        });
+        hintAnimator.start();
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
+        if (hintAlpha <= 0.01f) {
+            return;
+        }
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        // 提示仅在首次进入（第 1 页、scrollX=0）播放，这里按内容坐标居中绘制即可
+        float cx = w / 2f;
+        float cy = h * 0.5f;
+        float textW = hintTextPaint.measureText(swipeHint);
+        float padH = dp(12);
+        float padV = dp(7);
+        float left = cx - textW / 2f - padH;
+        float right = cx + textW / 2f + padH;
+        float top = cy - dp(9) - padV;
+        float bottom = cy + dp(9) + padV;
+        float rr = (bottom - top) / 2f;
+        hintBgPaint.setAlpha((int) (0xE6 * hintAlpha));
+        canvas.drawRoundRect(left, top, right, bottom, rr, rr, hintBgPaint);
+        hintTextPaint.setAlpha((int) (255 * hintAlpha));
+        canvas.drawText(swipeHint, cx, cy + dp(4), hintTextPaint);
     }
 
     public void setCustomAreaClickListener(Runnable listener) {
@@ -468,9 +555,20 @@ public class RetroGamePager extends ViewGroup {
             }
             return false;
         }
+        // code-20261226-08：Dino 页 ↓ 键 = 下蹲 / 空中速降
+        if (kc == KeyEvent.KEYCODE_DPAD_DOWN) {
+            if (down) {
+                dino.onDuckInput();
+            } else if (up) {
+                dino.onDuckRelease();
+            }
+            return true;
+        }
         if (isJumpKey(kc)) {
             if (down && event.getRepeatCount() == 0) {
                 dino.onJumpInput();
+            } else if (up) {
+                dino.onJumpRelease();
             }
             return true;
         }
@@ -532,11 +630,21 @@ public class RetroGamePager extends ViewGroup {
             }
             return true;
         }
+        // code-20261226-08：摇杆向下 = 下蹲/速降（独立锁存）；向上松开时解除跳跃（可变跳高）
+        boolean stickDown = hatY > 0.5f || stickY > 0.6f;
         if (up && !stickJumpLatched) {
             stickJumpLatched = true;
             dino.onJumpInput();
         } else if (!up) {
             stickJumpLatched = false;
+            dino.onJumpRelease();
+        }
+        if (stickDown && !stickDuckLatched) {
+            stickDuckLatched = true;
+            dino.onDuckInput();
+        } else if (!stickDown) {
+            stickDuckLatched = false;
+            dino.onDuckRelease();
         }
         return true;
     }
@@ -544,6 +652,11 @@ public class RetroGamePager extends ViewGroup {
     @Override
     protected void onDetachedFromWindow() {
         cancelAnim();
+        if (hintAnimator != null) {
+            hintAnimator.cancel();
+            hintAnimator = null;
+        }
+        hintAlpha = 0f;
         super.onDetachedFromWindow();
     }
 }

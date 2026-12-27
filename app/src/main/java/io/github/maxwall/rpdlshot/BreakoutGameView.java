@@ -32,6 +32,9 @@ public class BreakoutGameView extends View {
     private static final int COLOR_SOFT = 0xFFD3D9E3;
     private static final int COLOR_HINT = 0xFF7C8897;
     private static final int COLOR_PAPER = 0xFFFFFFFF;
+    // code-20261226-09：最高分 HI（样式与小恐龙一致：等宽粗体 11dp、比当前分更淡）
+    private static final int COLOR_HI = 0xFFB4BCC8;
+    private static final String PREF_KEY_HI = "breakout_hi_score";
 
     private static final float VIEW_H_DP = 84f;
     private static final int ROWS = 3;
@@ -58,6 +61,7 @@ public class BreakoutGameView extends View {
     };
 
     private final float density;
+    private final Context appContext;
     private final String moveHint;
     private final String launchHint;
     private final String gameOverText;
@@ -68,6 +72,7 @@ public class BreakoutGameView extends View {
     private final Paint paperPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint softPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint scorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hiPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hudPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint overPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -104,6 +109,7 @@ public class BreakoutGameView extends View {
 
     private int state = STATE_RUNNING;
     private int score = 0;
+    private int hiScore = 0;
     private int lives = 3;
     private int level = 1;
     private int bricksLeft = ROWS * COLS;
@@ -130,6 +136,7 @@ public class BreakoutGameView extends View {
     public BreakoutGameView(Context context) {
         super(context);
         density = getResources().getDisplayMetrics().density;
+        appContext = context.getApplicationContext();
         moveHint = context.getString(R.string.breakout_hint_move);
         launchHint = context.getString(R.string.breakout_hint_launch);
         gameOverText = context.getString(R.string.dino_game_over);
@@ -159,6 +166,12 @@ public class BreakoutGameView extends View {
         scorePaint.setTextAlign(Paint.Align.RIGHT);
         scorePaint.setColor(COLOR_HINT);
 
+        // code-20261226-09：HI 最高分画笔，与小恐龙页保持同款（等宽粗体 11dp、右对齐、更淡的灰色）
+        hiPaint.setTypeface(monoBold);
+        hiPaint.setTextSize(11f);
+        hiPaint.setTextAlign(Paint.Align.RIGHT);
+        hiPaint.setColor(COLOR_HI);
+
         hudPaint.setTypeface(monoBold);
         hudPaint.setTextSize(8.5f);
         hudPaint.setTextAlign(Paint.Align.LEFT);
@@ -185,6 +198,25 @@ public class BreakoutGameView extends View {
         dotFillPaint.setStyle(Paint.Style.FILL);
 
         resetGame();
+
+        // code-20261226-09：读取本地最高分
+        try {
+            hiScore = appContext.getSharedPreferences(CaptureController.PREFS, 0).getInt(PREF_KEY_HI, 0);
+        } catch (Throwable ignored) {
+            hiScore = 0;
+        }
+    }
+
+    /** code-20261226-09：本局结束时刷新最高分并写入本地 prefs（只有超过历史纪录才写）。 */
+    private void commitHiScore() {
+        if (score > hiScore) {
+            hiScore = score;
+            try {
+                appContext.getSharedPreferences(CaptureController.PREFS, 0)
+                        .edit().putInt(PREF_KEY_HI, hiScore).apply();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     public void setActive(boolean active) {
@@ -270,6 +302,8 @@ public class BreakoutGameView extends View {
     }
 
     private void resetGame() {
+        // code-20261226-09：单击结束 / 切页结束本局前，先把本局成绩计入最高分
+        commitHiScore();
         score = 0;
         lives = 3;
         level = 1;
@@ -329,6 +363,8 @@ public class BreakoutGameView extends View {
         if (lives <= 0) {
             lives = 0;
             state = STATE_OVER;
+            // code-20261226-09：三条命用尽即本局结束，刷新最高分
+            commitHiScore();
             ballAttached = false;
             ballVx = 0f;
             ballVy = 0f;
@@ -591,6 +627,13 @@ public class BreakoutGameView extends View {
         String scoreText = String.format(Locale.US, "%05d", score);
         canvas.drawText(scoreText, vw - 68f, 22f, scorePaint);
 
+        // code-20261226-09：有历史最高分时在当前分左侧显示 HI 00000（位置、间距、样式同小恐龙页）
+        if (hiScore > 0) {
+            String hiText = "HI " + String.format(Locale.US, "%05d", hiScore);
+            float hiRight = vw - 68f - scorePaint.measureText(scoreText) - 8f;
+            canvas.drawText(hiText, hiRight, 22f, hiPaint);
+        }
+
         if (state == STATE_OVER) {
             canvas.drawText(gameOverText, vw * 0.5f, 38f, overPaint);
             canvas.drawText(restartHint, vw * 0.5f, 54f, hintPaint);
@@ -661,16 +704,22 @@ public class BreakoutGameView extends View {
     private void drawPageDots(Canvas canvas, float vw, float vh) {
         float cx = vw / 2f;
         float y = 10f;
-        float gap = 9f;
+        float gap = 11f;
         for (int i = 0; i < 4; i++) {
             drawDot(canvas, cx + (i - 1.5f) * gap, y, i == 2);
         }
     }
 
     private void drawDot(Canvas canvas, float x, float y, boolean active) {
-        dotRingPaint.setAlpha(active ? 220 : 150);
-        canvas.drawCircle(x, y, active ? 2.0f : 1.7f, dotRingPaint);
-        dotFillPaint.setColor(active ? 0xFF1F9E8C : 0xAA4A5565);
-        canvas.drawCircle(x, y, active ? 1.5f : 1.25f, dotFillPaint);
+        if (active) {
+            // code-20261226-04：当前页指示点改为宽胶囊（青绿实心）；画布已按 density 缩放，用 dp 数值
+            dotFillPaint.setColor(0xFF1F9E8C);
+            canvas.drawRoundRect(x - 4.2f, y - 1.9f, x + 4.2f, y + 1.9f, 1.9f, 1.9f, dotFillPaint);
+        } else {
+            dotRingPaint.setAlpha(150);
+            canvas.drawCircle(x, y, 1.7f, dotRingPaint);
+            dotFillPaint.setColor(0xAA4A5565);
+            canvas.drawCircle(x, y, 1.25f, dotFillPaint);
+        }
     }
 }

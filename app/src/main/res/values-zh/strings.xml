@@ -162,7 +162,7 @@
 <string name="update_auto_off">自动检查更新：已关闭</string>
 <string name="update_version_a11y">版本 %1$s，点击检查更新，长按切换自动检查更新</string>
     <string name="update_check_button">检查更新</string>
-    <string name="update_version_label">Version %1$s</string>
+    <string name="update_version_label">v %1$s</string>
     <string name="update_latest">已是最新版本。</string>
     <string name="update_new_title">发现新版本：%1$s</string>
     <string name="update_now">立即更新</string>
@@ -182,7 +182,7 @@
     <string name="record_ball_channel_desc">保持录屏悬浮球可随时点击开始/停止带壳录屏</string>
     <string name="record_ball_notif_title">RPDLShot 录屏悬浮球</string>
     <string name="record_ball_notif_text">点击悬浮球开始/停止上下双屏带壳录屏</string>
-    <string name="dino_hint_jump">手柄 A 跳跃</string>
+    <string name="dino_hint_jump">手柄 A 跳跃 · ↓ 下蹲</string>
     <string name="dino_game_over">GAME OVER</string>
     <string name="dino_hint_restart">A 重新开始</string>
     <string name="mario_hint_move">←→ 移动 · A 跳跃 · 滑动切换</string>
@@ -192,4 +192,5 @@
     <string name="breakout_clear">STAGE CLEAR!</string>
     <string name="snake_hint_move">←→↑↓ 移动 · 滑动切换</string>
     <string name="snake_hint_start">A 开始</string>
+    <string name="game_swipe_hint">左右滑动切换游戏</string>
 </resources>

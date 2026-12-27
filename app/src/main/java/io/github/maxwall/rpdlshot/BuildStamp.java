@@ -7,10 +7,10 @@ package io.github.maxwall.rpdlshot;
 final class BuildStamp {
 
     /** 当前代码所对应的内部改动代码。 */
-    static final String CODE = "20261225-78";
+    static final String CODE = "20261227-01";
 
     /** 本代码对应的改动说明。 */
-    static final String NOTE = "Release RPDLShot v1.7.4：新增黑白像素打方块与贪吃蛇，四页小游戏循环切换，模式图标外沿与内部实体化不可触碰";
+    static final String NOTE = "Release RPDLShot v1.7.5：页脚图标收进半透明胶囊、右下角版本号改小写 v；小恐龙 1:1 复刻原版造型、原版手感（可变跳高/空中速降/下蹲）与分块判定、死亡定格与惊讶眼；四款小游戏统一新增 HI 最高分";
 
     private BuildStamp() {
     }

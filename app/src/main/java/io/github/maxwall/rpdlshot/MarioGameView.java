@@ -19,6 +19,8 @@ public class MarioGameView extends View {
     private static final int STATE_PLAYING = 0;
     private static final int STATE_DEAD = 1;
     private static final int STATE_CLEAR = 2;
+    // code-20261226-04：冷启动待机态，等待首次 A 输入再开始，避免自动跑动自动死亡
+    private static final int STATE_READY = 3;
 
     // code-20261225-39：FC 像素闯关改为黑白像素风格（墨黑 / 纸白 / 灰阶，单色）
     private static final int COLOR_INK = 0xFF1F252E;
@@ -26,6 +28,9 @@ public class MarioGameView extends View {
     private static final int COLOR_SOFT = 0xFFD3D9E3;
     private static final int COLOR_GROUND_FILL = 0xFFE7EBF1;
     private static final int COLOR_PAPER = 0xFFFFFFFF;
+    // code-20261226-09：最高分 HI（样式与小恐龙一致：等宽粗体、比当前分更淡的灰色，带白描边保证压在云上也能看清）
+    private static final int COLOR_HI = 0xFFB4BCC8;
+    private static final String PREF_KEY_HI = "mario_hi_score";
 
     private static final int COLOR_CLOUD = COLOR_PAPER;
     private static final int COLOR_HILL = COLOR_SOFT;
@@ -179,6 +184,7 @@ public class MarioGameView extends View {
     };
 
     private final float density;
+    private final Context appContext;
     private float viewWdp = 360f;
     private float viewHdp = VIEW_H_DP;
     private float groundTop = VIEW_H_DP - GROUND_H;
@@ -229,6 +235,7 @@ public class MarioGameView extends View {
     private float cameraX = 0f;
     private float runTime = 0f;
     private int score = 0;
+    private int hiScore = 0;
     private int coinCount = 0;
     private boolean hasActed = false;
 
@@ -254,6 +261,7 @@ public class MarioGameView extends View {
     public MarioGameView(Context context) {
         super(context);
         density = getResources().getDisplayMetrics().density;
+        appContext = context.getApplicationContext();
         clearText = context.getString(R.string.mario_clear);
         gameOverText = context.getString(R.string.dino_game_over);
         restartHint = context.getString(R.string.dino_hint_restart);
@@ -310,6 +318,27 @@ public class MarioGameView extends View {
         dotFillPaint.setStyle(Paint.Style.FILL);
 
         resetGame();
+        // code-20261226-04：冷启动进入待机态，等待玩家首次 A 输入再开始（会话内切页由 setActive 保留状态）
+        state = STATE_READY;
+
+        // code-20261226-09：读取本地最高分
+        try {
+            hiScore = appContext.getSharedPreferences(CaptureController.PREFS, 0).getInt(PREF_KEY_HI, 0);
+        } catch (Throwable ignored) {
+            hiScore = 0;
+        }
+    }
+
+    /** code-20261226-09：本局结束时刷新最高分并写入本地 prefs（只有超过历史纪录才写）。 */
+    private void commitHiScore() {
+        if (score > hiScore) {
+            hiScore = score;
+            try {
+                appContext.getSharedPreferences(CaptureController.PREFS, 0)
+                        .edit().putInt(PREF_KEY_HI, hiScore).apply();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private float dp(float v) {
@@ -354,15 +383,22 @@ public class MarioGameView extends View {
             invalidate();
             return;
         }
+        // code-20261226-04：READY 由本次输入开始奔跑（并顺势起跳），冷启动不自动跑动
+        if (state == STATE_READY) {
+            state = STATE_PLAYING;
+        }
         if (onGround) {
             playerVy = JUMP_V;
             onGround = false;
             hasActed = true;
         }
+        invalidate();
     }
 
     private void resetGame() {
         state = STATE_PLAYING;
+        // code-20261226-09：重开/结束本局前，先把本局成绩计入最高分
+        commitHiScore();
         playerX = 14f;
         playerY = 0f;
         playerVy = 0f;
@@ -439,6 +475,8 @@ public class MarioGameView extends View {
 
     private void setDead() {
         state = STATE_DEAD;
+        // code-20261226-09：掉坑 / 被蘑菇怪撞到即本局结束，刷新最高分
+        commitHiScore();
         clearInput();
         onGround = true;
         playerVy = 0f;
@@ -606,6 +644,8 @@ public class MarioGameView extends View {
         if (playerX + PLAYER_W >= FLAG_X) {
             state = STATE_CLEAR;
             score += 1000;
+            // code-20261226-09：通关即本局结束，刷新最高分
+            commitHiScore();
             clearInput();
             return;
         }
@@ -707,6 +747,13 @@ public class MarioGameView extends View {
         // HUD
         String scoreText = String.format(Locale.US, "MARIO %06d", score);
         drawShadowText(canvas, scoreText, 9f, 19f, Paint.Align.LEFT, 8.5f, COLOR_INK);
+        // code-20261226-09：有历史最高分时紧跟当前分显示 HI 000000（同款等宽粗体、更淡的灰色、带白描边压在云上也清晰）
+        if (hiScore > 0) {
+            hudPaint.setTextSize(8.5f);
+            float hiX = 9f + hudPaint.measureText(scoreText) + 8f;
+            String hiText = "HI " + String.format(Locale.US, "%06d", hiScore);
+            drawShadowText(canvas, hiText, hiX, 19f, Paint.Align.LEFT, 8.5f, COLOR_HI);
+        }
         String coinText = String.format(Locale.US, "COINS x%02d", coinCount);
         drawShadowText(canvas, coinText, 9f, 29f, Paint.Align.LEFT, 7.5f, COLOR_INK);
 
@@ -728,17 +775,23 @@ public class MarioGameView extends View {
     private void drawPageDots(Canvas canvas, float vw) {
         float cx = vw / 2f;
         float y = 10f;
-        float gap = 9f;
+        float gap = 11f;
         for (int i = 0; i < 4; i++) {
             drawDot(canvas, cx + (i - 1.5f) * gap, y, i == 1);
         }
     }
 
     private void drawDot(Canvas canvas, float x, float y, boolean active) {
-        dotRingPaint.setAlpha(active ? 220 : 150);
-        canvas.drawCircle(x, y, active ? 2.0f : 1.7f, dotRingPaint);
-        dotFillPaint.setColor(active ? 0xFF1F9E8C : 0xAA4A5565);
-        canvas.drawCircle(x, y, active ? 1.5f : 1.25f, dotFillPaint);
+        if (active) {
+            // code-20261226-04：当前页指示点改为宽胶囊（青绿实心）；画布已按 density 缩放，用 dp 数值
+            dotFillPaint.setColor(0xFF1F9E8C);
+            canvas.drawRoundRect(x - 4.2f, y - 1.9f, x + 4.2f, y + 1.9f, 1.9f, 1.9f, dotFillPaint);
+        } else {
+            dotRingPaint.setAlpha(150);
+            canvas.drawCircle(x, y, 1.7f, dotRingPaint);
+            dotFillPaint.setColor(0xAA4A5565);
+            canvas.drawCircle(x, y, 1.25f, dotFillPaint);
+        }
     }
 
     private void drawGroundBricks(Canvas canvas, float vw, float vh) {

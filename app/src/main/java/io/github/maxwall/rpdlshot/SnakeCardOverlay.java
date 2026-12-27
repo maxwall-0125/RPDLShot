@@ -36,6 +36,9 @@ public class SnakeCardOverlay extends View {
     private static final int COLOR_MID = 0xFF566272;
     private static final int COLOR_HINT = 0xFF7C8897;
     private static final int COLOR_PAPER = 0xFFFFFFFF;
+    // code-20261226-09：最高分 HI（样式与小恐龙一致：等宽粗体 11dp、比当前分更淡）
+    private static final int COLOR_HI = 0xFFB4BCC8;
+    private static final String PREF_KEY_HI = "snake_hi_score";
 
     /** 贪吃蛇网格边长（dp）：比打方块的 3dp 可吃格大一倍，蛇身方块更清楚。 */
     private static final float CELL_DP = 6f;
@@ -55,11 +58,13 @@ public class SnakeCardOverlay extends View {
     private static final int FOOD_EDGE_MARGIN_CELLS = 4;
 
     private final float density;
+    private final Context appContext;
     private final int touchSlop;
     private final Paint inkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint paperPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hudPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint scorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hiPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint overPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dotRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -106,6 +111,7 @@ public class SnakeCardOverlay extends View {
     private int foodR = -1;
     private boolean hasFood = false;
     private int score = 0;
+    private int hiScore = 0;
     private int foodsEaten = 0;
     private float stepInterval = BASE_STEP;
     private float stepAccum = 0f;
@@ -146,6 +152,7 @@ public class SnakeCardOverlay extends View {
     public SnakeCardOverlay(Context context) {
         super(context);
         density = getResources().getDisplayMetrics().density;
+        appContext = context.getApplicationContext();
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         moveHint = context.getString(R.string.snake_hint_move);
         startHint = context.getString(R.string.snake_hint_start);
@@ -171,6 +178,12 @@ public class SnakeCardOverlay extends View {
         scorePaint.setTextAlign(Paint.Align.RIGHT);
         scorePaint.setColor(COLOR_HINT);
 
+        // code-20261226-09：HI 最高分画笔，与小恐龙页保持同款（等宽粗体 11dp、右对齐、更淡的灰色）
+        hiPaint.setTypeface(monoBold);
+        hiPaint.setTextSize(11f * density);
+        hiPaint.setTextAlign(Paint.Align.RIGHT);
+        hiPaint.setColor(COLOR_HI);
+
         hintPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         hintPaint.setTextSize(9.5f * density);
         hintPaint.setTextAlign(Paint.Align.CENTER);
@@ -190,6 +203,25 @@ public class SnakeCardOverlay extends View {
         setFocusable(false);
         // 用 INVISIBLE 而非 GONE：保持布局与坐标；未进入贪吃蛇页时不拦截任何点击
         setVisibility(INVISIBLE);
+
+        // code-20261226-09：读取本地最高分
+        try {
+            hiScore = appContext.getSharedPreferences(CaptureController.PREFS, 0).getInt(PREF_KEY_HI, 0);
+        } catch (Throwable ignored) {
+            hiScore = 0;
+        }
+    }
+
+    /** code-20261226-09：本局结束时刷新最高分并写入本地 prefs（只有超过历史纪录才写）。 */
+    private void commitHiScore() {
+        if (score > hiScore) {
+            hiScore = score;
+            try {
+                appContext.getSharedPreferences(CaptureController.PREFS, 0)
+                        .edit().putInt(PREF_KEY_HI, hiScore).apply();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     void setTargetViews(List<View> views) {
@@ -266,6 +298,8 @@ public class SnakeCardOverlay extends View {
 
     /** 切走页面或释放：停止计时并隐藏覆盖层，左卡恢复普通界面。 */
     void endSession() {
+        // code-20261226-09：切走页面结束本局时，先把本局成绩计入最高分
+        commitHiScore();
         stopTicking();
         sessionActive = false;
         state = STATE_READY;
@@ -475,6 +509,8 @@ public class SnakeCardOverlay extends View {
 
     private void resetGame() {
         stopTicking();
+        // code-20261226-09：单击结束本局 / 重新开始前，先把本局成绩计入最高分
+        commitHiScore();
         state = STATE_READY;
         score = 0;
         foodsEaten = 0;
@@ -623,6 +659,8 @@ public class SnakeCardOverlay extends View {
 
     private void gameOver() {
         state = STATE_OVER;
+        // code-20261226-09：撞墙/撞自己/撞 UI 即本局结束，刷新最高分
+        commitHiScore();
         stopTicking();
         invalidate();
     }
@@ -782,8 +820,16 @@ public class SnakeCardOverlay extends View {
         // HUD：左侧长度、右侧分数，与原小游戏 HUD 对齐
         canvas.drawText(String.format(Locale.US, "LEN %02d", snakeLen),
                 viewOffsetPxX + 10f * d, hudTop + 22f * d, hudPaint);
-        canvas.drawText(String.format(Locale.US, "%05d", score),
-                viewOffsetPxX + hudWidthPx - 10f * d, hudTop + 22f * d, scorePaint);
+        String scoreText = String.format(Locale.US, "%05d", score);
+        float scoreRight = viewOffsetPxX + hudWidthPx - 10f * d;
+        canvas.drawText(scoreText, scoreRight, hudTop + 22f * d, scorePaint);
+
+        // code-20261226-09：有历史最高分时在当前分左侧显示 HI 00000（位置、间距、样式同小恐龙页）
+        if (hiScore > 0) {
+            String hiText = "HI " + String.format(Locale.US, "%05d", hiScore);
+            float hiRight = scoreRight - scorePaint.measureText(scoreText) - 8f * d;
+            canvas.drawText(hiText, hiRight, hudTop + 22f * d, hiPaint);
+        }
 
         if (state == STATE_READY) {
             canvas.drawText(moveHint, hudCx, hudTop + 48f * d, hintPaint);
@@ -855,7 +901,7 @@ public class SnakeCardOverlay extends View {
 
     /** 四页小游戏指示点（当前贪吃蛇页第 4 点高亮）。 */
     private void drawPageDots(Canvas canvas, float cx, float y) {
-        float gap = 9f * density;
+        float gap = 11f * density;
         for (int i = 0; i < 4; i++) {
             float x = cx + (i - 1.5f) * gap;
             drawDot(canvas, x, y, i == 3);
@@ -863,10 +909,18 @@ public class SnakeCardOverlay extends View {
     }
 
     private void drawDot(Canvas canvas, float x, float y, boolean active) {
-        dotRingPaint.setAlpha(active ? 220 : 150);
-        canvas.drawCircle(x, y, (active ? 2.0f : 1.7f) * density, dotRingPaint);
-        dotFillPaint.setColor(active ? 0xFF1F9E8C : 0xAA4A5565);
-        canvas.drawCircle(x, y, (active ? 1.5f : 1.25f) * density, dotFillPaint);
+        if (active) {
+            // code-20261226-04：当前页指示点改为宽胶囊（青绿实心）
+            float hw = 4.2f * density;
+            float hh = 1.9f * density;
+            dotFillPaint.setColor(0xFF1F9E8C);
+            canvas.drawRoundRect(x - hw, y - hh, x + hw, y + hh, hh, hh, dotFillPaint);
+        } else {
+            dotRingPaint.setAlpha(150);
+            canvas.drawCircle(x, y, 1.7f * density, dotRingPaint);
+            dotFillPaint.setColor(0xAA4A5565);
+            canvas.drawCircle(x, y, 1.25f * density, dotFillPaint);
+        }
     }
 
     @Override

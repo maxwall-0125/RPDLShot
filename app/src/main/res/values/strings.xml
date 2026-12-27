@@ -162,7 +162,7 @@
 <string name="update_auto_off">Auto-check for updates: off</string>
 <string name="update_version_a11y">Version %1$s, tap to check for updates, long-press to toggle auto-check</string>
     <string name="update_check_button">Check for updates</string>
-    <string name="update_version_label">Version %1$s</string>
+    <string name="update_version_label">v %1$s</string>
     <string name="update_latest">You are on the latest version.</string>
     <string name="update_new_title">New version available: %1$s</string>
     <string name="update_now">Update now</string>
@@ -182,7 +182,7 @@
     <string name="record_ball_channel_desc">Keep the recording ball available; tap to start or stop shell recording</string>
     <string name="record_ball_notif_title">RPDLShot recording ball</string>
     <string name="record_ball_notif_text">Tap the ball to start/stop dual-screen shell recording</string>
-    <string name="dino_hint_jump">Gamepad A to jump</string>
+    <string name="dino_hint_jump">A jump · ↓ duck</string>
     <string name="dino_game_over">GAME OVER</string>
     <string name="dino_hint_restart">A to restart</string>
     <string name="mario_hint_move">←→ Move · A Jump · Swipe to switch</string>
@@ -192,4 +192,5 @@
     <string name="breakout_clear">STAGE CLEAR!</string>
     <string name="snake_hint_move">←→↑↓ Move · Swipe to switch</string>
     <string name="snake_hint_start">A to start</string>
+    <string name="game_swipe_hint">Swipe left/right to switch games</string>
 </resources>

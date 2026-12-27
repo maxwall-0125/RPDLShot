@@ -692,19 +692,44 @@ public class MainActivity extends Activity {
         footerInfo.setOrientation(LinearLayout.HORIZONTAL);
         footerInfo.setGravity(Gravity.CENTER_VERTICAL);
 
+        // code-20261226-01：页脚两个说明图标收进半透明胶囊容器
+        LinearLayout footerIcons = new LinearLayout(this);
+        footerIcons.setOrientation(LinearLayout.HORIZONTAL);
+        footerIcons.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable footerPillBg = new GradientDrawable();
+        footerPillBg.setColor(0xCCFFFFFF);
+        footerPillBg.setCornerRadius(dp(16));
+        footerPillBg.setStroke(dp(1), 0x14000000);
+        footerIcons.setBackground(footerPillBg);
+        // code-20261226-04：图标收进各自的热区容器后，胶囊内边距相应收窄，整体尺寸与原视觉接近
+        footerIcons.setPadding(dp(5), dp(3), dp(5), dp(3));
+
+        // code-20261226-04：页脚图标点击热区扩到约 40dp——19dp 图标放进固定尺寸 FrameLayout 居中，
+        // 用 TouchDelegate 把图标热区撑满容器；视觉图标大小、ripple 与胶囊外观保持不变
         ImageView tileIcon = new ImageView(this);
         tileIcon.setImageResource(R.drawable.ic_hint_tile);
         styleClickableHintIcon(tileIcon);
         tileIcon.setContentDescription(getString(R.string.hint_tile_short));
-        footerInfo.addView(tileIcon, new LinearLayout.LayoutParams(dp(19), dp(19)));
+        FrameLayout tileFrame = new FrameLayout(this);
+        FrameLayout.LayoutParams tileIconLp = new FrameLayout.LayoutParams(dp(19), dp(19));
+        tileIconLp.gravity = Gravity.CENTER;
+        tileFrame.addView(tileIcon, tileIconLp);
+        footerIcons.addView(tileFrame, new LinearLayout.LayoutParams(dp(36), dp(32)));
+        expandTouchToParent(tileFrame, tileIcon);
 
         ImageView pathIcon = new ImageView(this);
         pathIcon.setImageResource(R.drawable.ic_hint_path);
         styleClickableHintIcon(pathIcon);
         pathIcon.setContentDescription(getString(R.string.hint_save_to));
-        LinearLayout.LayoutParams pathIconLp = new LinearLayout.LayoutParams(dp(19), dp(19));
-        pathIconLp.leftMargin = dp(14);
-        footerInfo.addView(pathIcon, pathIconLp);
+        FrameLayout pathFrame = new FrameLayout(this);
+        FrameLayout.LayoutParams pathIconLp = new FrameLayout.LayoutParams(dp(19), dp(19));
+        pathIconLp.gravity = Gravity.CENTER;
+        pathFrame.addView(pathIcon, pathIconLp);
+        footerIcons.addView(pathFrame, new LinearLayout.LayoutParams(dp(36), dp(32)));
+        expandTouchToParent(pathFrame, pathIcon);
+        footerInfo.addView(footerIcons, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
 
         FrameLayout hintSlot = new FrameLayout(this);
 
@@ -990,6 +1015,14 @@ public class MainActivity extends Activity {
                 ColorStateList.valueOf(0x331F9E8C), null, mask));
         icon.setClickable(true);
         icon.setFocusable(true);
+    }
+
+    /** code-20261226-04：用 TouchDelegate 把子 View 的点击热区撑满其父容器（父容器尺寸即热区大小）。 */
+    private void expandTouchToParent(final ViewGroup parent, final View child) {
+        parent.post(() -> {
+            Rect r = new Rect(0, 0, parent.getWidth(), parent.getHeight());
+            parent.setTouchDelegate(new TouchDelegate(r, child));
+        });
     }
 
     /** code-20261225-15：同一时间只保留一个短暂提示；再次点击其它图标会先收起上一个。 */
